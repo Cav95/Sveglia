@@ -42,10 +42,12 @@ class AlarmViewModel(
 
     val uiState: StateFlow<AlarmUiState> = combine(
         alarmRepository.alarms,
+        alarmRepository.registeredBarcode,
         draftState
-    ) { alarms, draft ->
+    ) { alarms, registeredBarcode, draft ->
         AlarmUiState(
             alarms = alarms,
+            registeredBarcode = registeredBarcode,
             selectedHour = draft.selectedHour,
             selectedMinute = draft.selectedMinute,
             labelInput = draft.labelInput,
@@ -113,6 +115,22 @@ class AlarmViewModel(
         viewModelScope.launch {
             alarmRepository.deleteAlarm(alarmId)
             _events.emit(AlarmUiEvent.Deleted)
+        }
+    }
+
+    fun saveRegisteredBarcode(code: String) {
+        val normalized = code.trim()
+        if (normalized.isEmpty()) return
+        viewModelScope.launch {
+            alarmRepository.saveRegisteredBarcode(normalized)
+            _events.emit(AlarmUiEvent.BarcodeSaved(normalized))
+        }
+    }
+
+    fun clearRegisteredBarcode() {
+        viewModelScope.launch {
+            alarmRepository.saveRegisteredBarcode(null)
+            _events.emit(AlarmUiEvent.BarcodeCleared)
         }
     }
 

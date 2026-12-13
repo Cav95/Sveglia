@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 
 interface AlarmRepository {
     val alarms: Flow<List<Alarm>>
+    val registeredBarcode: Flow<String?>
     fun canScheduleExactAlarms(): Boolean
     suspend fun createAndScheduleAlarm(hour: Int, minute: Int, label: String): AlarmSaveResult
     suspend fun setAlarmEnabled(alarmId: Long, enabled: Boolean): AlarmSaveResult?
@@ -17,6 +18,9 @@ interface AlarmRepository {
     suspend fun disableAlarmAfterRing(alarmId: Long)
     suspend fun snoozeAlarm(alarmId: Long, delayMinutes: Int = 5): Long?
     suspend fun rescheduleEnabledAlarms()
+    suspend fun getRegisteredBarcode(): String?
+    suspend fun saveRegisteredBarcode(barcode: String?)
+    suspend fun isBarcodeMatching(scannedCode: String): Boolean
 }
 
 class AlarmRepositoryImpl(
@@ -26,6 +30,7 @@ class AlarmRepositoryImpl(
 ) : AlarmRepository {
 
     override val alarms: Flow<List<Alarm>> = localDataSource.alarmsFlow
+    override val registeredBarcode: Flow<String?> = localDataSource.registeredBarcodeFlow
 
     override fun canScheduleExactAlarms(): Boolean = alarmScheduler.canScheduleExactAlarms()
 
@@ -137,6 +142,19 @@ class AlarmRepositoryImpl(
                 localDataSource.upsertAlarm(refreshed)
                 alarmScheduler.schedule(refreshed, triggerAtMillis)
             }
+    }
+
+    override suspend fun getRegisteredBarcode(): String? =
+        localDataSource.getRegisteredBarcode()
+
+    override suspend fun saveRegisteredBarcode(barcode: String?) {
+        localDataSource.saveRegisteredBarcode(barcode)
+    }
+
+    override suspend fun isBarcodeMatching(scannedCode: String): Boolean {
+        val registered = localDataSource.getRegisteredBarcode()
+        if (registered.isNullOrBlank()) return true
+        return scannedCode.trim() == registered
     }
 
     private fun generateAlarmId(now: Long): Long {

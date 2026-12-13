@@ -4,6 +4,7 @@ import com.example.sveglia.data.model.Alarm
 
 data class AlarmUiState(
     val alarms: List<Alarm> = emptyList(),
+    val registeredBarcode: String? = null,
     val selectedHour: Int = 7,
     val selectedMinute: Int = 30,
     val labelInput: String = "",
@@ -21,4 +22,6 @@ sealed interface AlarmUiEvent {
     data class Enabled(val formattedTime: String) : AlarmUiEvent
     data object Disabled : AlarmUiEvent
     data object Deleted : AlarmUiEvent
+    data class BarcodeSaved(val code: String) : AlarmUiEvent
+    data object BarcodeCleared : AlarmUiEvent
 }

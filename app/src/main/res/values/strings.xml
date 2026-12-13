@@ -5,6 +5,7 @@
     <string name="alarm_ringing_default_title">Sveglia</string>
     <string name="alarm_ringing_notification_text">Sveglia impostata per le %1$s</string>
     <string name="action_dismiss">Spegni</string>
+    <string name="action_scan_to_dismiss">Scansiona per spegnere</string>
     <string name="action_snooze">Posticipa 5 min</string>
     <string name="screen_title">Sveglia</string>
     <string name="set_alarm_section_title">Imposta nuova sveglia</string>
@@ -18,7 +19,14 @@
     <string name="next_alarm_banner">Prossima sveglia alle %1$s</string>
     <string name="notification_permission_banner_title">Abilita le notifiche</string>
     <string name="notification_permission_banner_body">Consenti le notifiche per visualizzare e fermare la sveglia quando suona.</string>
+    <string name="camera_permission_banner_title">Abilita la fotocamera</string>
+    <string name="camera_permission_banner_body">Consenti l\'accesso alla fotocamera per registrare e verificare il codice a barre.</string>
+    <string name="exact_alarm_permission_banner_title">Abilita sveglie esatte</string>
+    <string name="exact_alarm_permission_banner_body">Consenti la programmazione delle sveglie esatte per far suonare la sveglia all\'orario preciso.</string>
+    <string name="fullscreen_permission_banner_title">Abilita schermo intero</string>
+    <string name="fullscreen_permission_banner_body">Consenti le notifiche a schermo intero per mostrare subito la sveglia anche a schermo bloccato.</string>
     <string name="grant_permission_button">Consenti</string>
+    <string name="open_settings_button">Impostazioni</string>
     <string name="delete_alarm_cd">Elimina sveglia</string>
     <string name="switch_time_input_cd">Cambia modalità inserimento orario</string>
     <string name="alarm_saved_message">Sveglia salvata per le %1$s</string>
@@ -27,4 +35,22 @@
     <string name="alarm_deleted_message">Sveglia eliminata</string>
     <string name="alarm_active_status">Attiva</string>
     <string name="alarm_inactive_status">Disattivata</string>
+    <string name="barcode_section_title">Codice a barre di spegnimento</string>
+    <string name="barcode_registered_label">Codice registrato: %1$s</string>
+    <string name="barcode_not_registered_label">Nessun codice registrato. La sveglia può essere spenta normalmente.</string>
+    <string name="barcode_register_button">Registra codice</string>
+    <string name="barcode_update_button">Cambia / Aggiorna codice</string>
+    <string name="barcode_clear_button">Rimuovi</string>
+    <string name="barcode_saved_message">Codice registrato: %1$s</string>
+    <string name="barcode_cleared_message">Codice a barre rimosso</string>
+    <string name="barcode_scanner_register_title">Inquadra il codice da registrare</string>
+    <string name="barcode_scanner_dismiss_title">Inquadra il codice registrato per spegnere</string>
+    <string name="barcode_scanner_close_cd">Chiudi scanner</string>
+    <string name="alarm_ring_scan_required">Scansiona il codice a barre registrato per abilitare lo spegnimento.</string>
+    <string name="alarm_ring_scan_verified">Codice verificato! Ora puoi spegnere la sveglia.</string>
+    <string name="alarm_ring_scan_button">Scansiona codice</string>
+    <string name="alarm_ring_scan_mismatch">Codice non corrispondente (%1$s). Riprova.</string>
+    <string name="camera_permission_dialog_title">Permesso fotocamera necessario</string>
+    <string name="camera_permission_dialog_body">Per scansionare il codice a barre è necessario consentire l\'accesso alla fotocamera.</string>
+    <string name="action_cancel">Annulla</string>
 </resources>

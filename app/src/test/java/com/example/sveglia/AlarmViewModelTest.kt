@@ -69,11 +69,51 @@ class AlarmViewModelTest {
         stateJob.cancel()
     }
 
+    @Test
+    fun `saveRegisteredBarcode updates uiState and emits BarcodeSaved event`() = runTest(testDispatcher) {
+        val repository = FakeAlarmRepository()
+        val viewModel = AlarmViewModel(
+            alarmRepository = repository,
+            initialTime = LocalTime.of(7, 30)
+        )
+
+        val collectedEvents = mutableListOf<AlarmUiEvent>()
+        val collectJob = launch {
+            viewModel.events.collect { collectedEvents.add(it) }
+        }
+        val stateJob = launch {
+            viewModel.uiState.collect {}
+        }
+
+        viewModel.saveRegisteredBarcode("  8001234567890  ")
+        advanceUntilIdle()
+
+        assertEquals("8001234567890", viewModel.uiState.first().registeredBarcode)
+        assertEquals(listOf(AlarmUiEvent.BarcodeSaved("8001234567890")), collectedEvents)
+
+        viewModel.clearRegisteredBarcode()
+        advanceUntilIdle()
+
+        assertEquals(null, viewModel.uiState.first().registeredBarcode)
+        assertEquals(
+            listOf(
+                AlarmUiEvent.BarcodeSaved("8001234567890"),
+                AlarmUiEvent.BarcodeCleared
+            ),
+            collectedEvents
+        )
+
+        collectJob.cancel()
+        stateJob.cancel()
+    }
+
     private class FakeAlarmRepository : AlarmRepository {
         private val items = MutableStateFlow<List<Alarm>>(emptyList())
+        private val barcodeFlow = MutableStateFlow<String?>(null)
         private var nextId = 1L
 
         override val alarms: Flow<List<Alarm>> = items
+        override val registeredBarcode: Flow<String?> = barcodeFlow
 
         override fun canScheduleExactAlarms(): Boolean = true
 
@@ -116,5 +156,16 @@ class AlarmViewModelTest {
         override suspend fun snoozeAlarm(alarmId: Long, delayMinutes: Int): Long? = null
 
         override suspend fun rescheduleEnabledAlarms() = Unit
+
+        override suspend fun getRegisteredBarcode(): String? = barcodeFlow.value
+
+        override suspend fun saveRegisteredBarcode(barcode: String?) {
+            barcodeFlow.value = barcode?.trim()?.takeIf { it.isNotEmpty() }
+        }
+
+        override suspend fun isBarcodeMatching(scannedCode: String): Boolean {
+            val expected = barcodeFlow.value ?: return true
+            return scannedCode.trim() == expected
+        }
     }
 }

@@ -20,17 +20,20 @@ private val Context.alarmDataStore: DataStore<Preferences> by preferencesDataSto
 
 interface AlarmLocalDataSource {
     val alarmsFlow: Flow<List<Alarm>>
+    val registeredBarcodeFlow: Flow<String?>
     suspend fun getAllAlarms(): List<Alarm>
     suspend fun getAlarmById(alarmId: Long): Alarm?
     suspend fun upsertAlarm(alarm: Alarm)
     suspend fun deleteAlarm(alarmId: Long)
+    suspend fun getRegisteredBarcode(): String?
+    suspend fun saveRegisteredBarcode(barcode: String?)
 }
 
 class DataStoreAlarmLocalDataSource(
     private val context: Context
 ) : AlarmLocalDataSource {
 
-    override val alarmsFlow: Flow<List<Alarm>> = context.alarmDataStore.data
+    private val dataFlow = context.alarmDataStore.data
         .catch { exception ->
             if (exception is IOException) {
                 emit(emptyPreferences())
@@ -38,16 +41,36 @@ class DataStoreAlarmLocalDataSource(
                 throw exception
             }
         }
+
+    override val alarmsFlow: Flow<List<Alarm>> = dataFlow
         .map { preferences ->
             val rawJson = preferences[KEY_ALARMS_JSON].orEmpty()
             decodeAlarms(rawJson)
                 .sortedWith(compareBy<Alarm> { it.hour }.thenBy { it.minute }.thenBy { it.id })
         }
 
+    override val registeredBarcodeFlow: Flow<String?> = dataFlow
+        .map { preferences ->
+            preferences[KEY_REGISTERED_BARCODE]?.takeIf { it.isNotBlank() }
+        }
+
     override suspend fun getAllAlarms(): List<Alarm> = alarmsFlow.first()
 
     override suspend fun getAlarmById(alarmId: Long): Alarm? =
         getAllAlarms().firstOrNull { it.id == alarmId }
+
+    override suspend fun getRegisteredBarcode(): String? = registeredBarcodeFlow.first()
+
+    override suspend fun saveRegisteredBarcode(barcode: String?) {
+        val normalized = barcode?.trim()?.takeIf { it.isNotEmpty() }
+        context.alarmDataStore.edit { preferences ->
+            if (normalized == null) {
+                preferences.remove(KEY_REGISTERED_BARCODE)
+            } else {
+                preferences[KEY_REGISTERED_BARCODE] = normalized
+            }
+        }
+    }
 
     override suspend fun upsertAlarm(alarm: Alarm) {
         context.alarmDataStore.edit { preferences ->
@@ -112,6 +135,7 @@ class DataStoreAlarmLocalDataSource(
 
     private companion object {
         val KEY_ALARMS_JSON = stringPreferencesKey("alarms_json")
+        val KEY_REGISTERED_BARCODE = stringPreferencesKey("registered_barcode")
         const val FIELD_ID = "id"
         const val FIELD_HOUR = "hour"
         const val FIELD_MINUTE = "minute"

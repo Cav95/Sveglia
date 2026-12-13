@@ -58,9 +58,33 @@ class AlarmRepositoryImplTest {
         assertTrue(repository.alarms.first().isEmpty())
     }
 
+    @Test
+    fun `saveRegisteredBarcode stores code and verifies matching`() = runTest {
+        val dataSource = FakeAlarmLocalDataSource()
+        val scheduler = FakeAlarmScheduler()
+        val repository = AlarmRepositoryImpl(
+            localDataSource = dataSource,
+            alarmScheduler = scheduler
+        )
+
+        assertTrue(repository.isBarcodeMatching("anything"))
+
+        repository.saveRegisteredBarcode("  123456789  ")
+        assertEquals("123456789", repository.getRegisteredBarcode())
+        assertEquals("123456789", repository.registeredBarcode.first())
+        assertTrue(repository.isBarcodeMatching("123456789"))
+        assertFalse(repository.isBarcodeMatching("999999999"))
+
+        repository.saveRegisteredBarcode(null)
+        assertEquals(null, repository.getRegisteredBarcode())
+        assertTrue(repository.isBarcodeMatching("anything"))
+    }
+
     private class FakeAlarmLocalDataSource : AlarmLocalDataSource {
         private val items = MutableStateFlow<List<Alarm>>(emptyList())
+        private val barcodeFlow = MutableStateFlow<String?>(null)
         override val alarmsFlow: Flow<List<Alarm>> = items
+        override val registeredBarcodeFlow: Flow<String?> = barcodeFlow
 
         override suspend fun getAllAlarms(): List<Alarm> = items.value
 
@@ -74,6 +98,12 @@ class AlarmRepositoryImplTest {
 
         override suspend fun deleteAlarm(alarmId: Long) {
             items.value = items.value.filterNot { it.id == alarmId }
+        }
+
+        override suspend fun getRegisteredBarcode(): String? = barcodeFlow.value
+
+        override suspend fun saveRegisteredBarcode(barcode: String?) {
+            barcodeFlow.value = barcode?.trim()?.takeIf { it.isNotEmpty() }
         }
     }
 

@@ -29,6 +29,9 @@ class AlarmService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var currentAlarmId: Long = -1L
+    private var currentHour: Int = 0
+    private var currentMinute: Int = 0
+    private var currentLabel: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -36,26 +39,54 @@ class AlarmService : Service() {
         when (intent?.action) {
             ACTION_START_ALARM -> {
                 currentAlarmId = intent.getLongExtra(AlarmReceiver.EXTRA_ALARM_ID, -1L)
-                val hour = intent.getIntExtra(AlarmReceiver.EXTRA_ALARM_HOUR, 0)
-                val minute = intent.getIntExtra(AlarmReceiver.EXTRA_ALARM_MINUTE, 0)
-                val label = intent.getStringExtra(AlarmReceiver.EXTRA_ALARM_LABEL).orEmpty()
+                currentHour = intent.getIntExtra(AlarmReceiver.EXTRA_ALARM_HOUR, 0)
+                currentMinute = intent.getIntExtra(AlarmReceiver.EXTRA_ALARM_MINUTE, 0)
+                currentLabel = intent.getStringExtra(AlarmReceiver.EXTRA_ALARM_LABEL).orEmpty()
 
                 createNotificationChannel()
-                val notification = buildAlarmNotification(currentAlarmId, hour, minute, label)
+                val initialNotification = buildAlarmNotification(
+                    alarmId = currentAlarmId,
+                    hour = currentHour,
+                    minute = currentMinute,
+                    label = currentLabel,
+                    requiresBarcode = true
+                )
                 startForeground(
                     NOTIFICATION_ID,
-                    notification,
+                    initialNotification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 )
                 startAlarmSoundAndVibration()
+
+                serviceScope.launch {
+                    val repo = (application as SvegliaApplication).appContainer.alarmRepository
+                    val hasRegisteredBarcode = !repo.getRegisteredBarcode().isNullOrBlank()
+                    val updatedNotification = buildAlarmNotification(
+                        alarmId = currentAlarmId,
+                        hour = currentHour,
+                        minute = currentMinute,
+                        label = currentLabel,
+                        requiresBarcode = hasRegisteredBarcode
+                    )
+                    getSystemService(NotificationManager::class.java)
+                        ?.notify(NOTIFICATION_ID, updatedNotification)
+                }
             }
 
             ACTION_DISMISS_ALARM -> {
                 val alarmId = intent.getLongExtra(AlarmReceiver.EXTRA_ALARM_ID, currentAlarmId)
-                stopAlarmAndFinish {
-                    if (alarmId != -1L) {
-                        val repo = (application as SvegliaApplication).appContainer.alarmRepository
-                        repo.disableAlarmAfterRing(alarmId)
+                val scannedCode = intent.getStringExtra(EXTRA_SCANNED_BARCODE)
+                serviceScope.launch {
+                    val repo = (application as SvegliaApplication).appContainer.alarmRepository
+                    val registeredBarcode = repo.getRegisteredBarcode()
+                    val isAllowed = registeredBarcode.isNullOrBlank() ||
+                        (!scannedCode.isNullOrBlank() && scannedCode.trim() == registeredBarcode)
+                    if (isAllowed) {
+                        stopAlarmAndFinish {
+                            if (alarmId != -1L) {
+                                repo.disableAlarmAfterRing(alarmId)
+                            }
+                        }
                     }
                 }
             }
@@ -153,7 +184,8 @@ class AlarmService : Service() {
         alarmId: Long,
         hour: Int,
         minute: Int,
-        label: String
+        label: String,
+        requiresBarcode: Boolean
     ): Notification {
         val formattedTime = "%02d:%02d".format(hour, minute)
         val title = label.ifBlank { getString(R.string.alarm_ringing_default_title) }
@@ -174,16 +206,20 @@ class AlarmService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val dismissIntent = Intent(this, AlarmService::class.java).apply {
-            action = ACTION_DISMISS_ALARM
-            putExtra(AlarmReceiver.EXTRA_ALARM_ID, alarmId)
+        val dismissPendingIntent = if (requiresBarcode) {
+            fullScreenPendingIntent
+        } else {
+            val dismissIntent = Intent(this, AlarmService::class.java).apply {
+                action = ACTION_DISMISS_ALARM
+                putExtra(AlarmReceiver.EXTRA_ALARM_ID, alarmId)
+            }
+            PendingIntent.getService(
+                this,
+                REQUEST_CODE_DISMISS,
+                dismissIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
-        val dismissPendingIntent = PendingIntent.getService(
-            this,
-            REQUEST_CODE_DISMISS,
-            dismissIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
 
         val snoozeIntent = Intent(this, AlarmService::class.java).apply {
             action = ACTION_SNOOZE_ALARM
@@ -195,6 +231,12 @@ class AlarmService : Service() {
             snoozeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        val dismissActionTitle = if (requiresBarcode) {
+            getString(R.string.action_scan_to_dismiss)
+        } else {
+            getString(R.string.action_dismiss)
+        }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
@@ -209,7 +251,7 @@ class AlarmService : Service() {
             .setFullScreenIntent(fullScreenPendingIntent, true)
             .addAction(
                 0,
-                getString(R.string.action_dismiss),
+                dismissActionTitle,
                 dismissPendingIntent
             )
             .addAction(
@@ -231,6 +273,7 @@ class AlarmService : Service() {
         const val ACTION_DISMISS_ALARM = "com.example.sveglia.ACTION_DISMISS_ALARM"
         const val ACTION_SNOOZE_ALARM = "com.example.sveglia.ACTION_SNOOZE_ALARM"
         const val ACTION_ALARM_STOPPED = "com.example.sveglia.ACTION_ALARM_STOPPED"
+        const val EXTRA_SCANNED_BARCODE = "com.example.sveglia.EXTRA_SCANNED_BARCODE"
 
         private const val CHANNEL_ID = "sveglia_alarm_channel"
         private const val NOTIFICATION_ID = 1001
