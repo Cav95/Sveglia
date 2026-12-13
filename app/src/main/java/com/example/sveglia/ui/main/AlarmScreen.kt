@@ -1,10 +1,13 @@
 package com.example.sveglia.ui.main
 
+import android.content.res.Resources
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,9 +54,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -62,7 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +79,16 @@ import com.example.sveglia.Scanner.BarcodeScannerScreen
 import com.example.sveglia.data.model.Alarm
 import com.example.sveglia.ui.theme.SvegliaTheme
 import kotlinx.coroutines.flow.collectLatest
+
+@Immutable
+data class PermissionBannerItem(
+    val key: String,
+    val icon: ImageVector,
+    @StringRes val titleRes: Int,
+    @StringRes val bodyRes: Int,
+    @StringRes val actionLabelRes: Int,
+    val onAction: () -> Unit
+)
 
 @Composable
 fun AlarmRoute(
@@ -93,64 +108,25 @@ fun AlarmRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = LocalContext.current
+    val resources = LocalResources.current
 
-    LaunchedEffect(viewModel, context) {
+    LaunchedEffect(viewModel, resources) {
         viewModel.events.collectLatest { event ->
-            val message = when (event) {
-                is AlarmUiEvent.Saved ->
-                    context.getString(R.string.alarm_saved_message, event.formattedTime)
-                is AlarmUiEvent.Enabled ->
-                    context.getString(R.string.alarm_enabled_message, event.formattedTime)
-                AlarmUiEvent.Disabled ->
-                    context.getString(R.string.alarm_disabled_message)
-                AlarmUiEvent.Deleted ->
-                    context.getString(R.string.alarm_deleted_message)
-                is AlarmUiEvent.BarcodeSaved ->
-                    context.getString(R.string.barcode_saved_message, event.code)
-                AlarmUiEvent.BarcodeCleared ->
-                    context.getString(R.string.barcode_cleared_message)
-            }
-            snackbarHostState.showSnackbar(message)
+            snackbarHostState.showSnackbar(event.toMessage(resources))
         }
     }
 
     if (isBarcodeScannerOpen) {
-        BackHandler(onBack = onCloseBarcodeScanner)
-        Box(modifier = modifier.fillMaxSize()) {
-            BarcodeScannerScreen(
-                onCodeScanned = { code ->
-                    viewModel.saveRegisteredBarcode(code)
-                    onCloseBarcodeScanner()
-                }
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .safeDrawingPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onCloseBarcodeScanner) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.barcode_scanner_close_cd),
-                        tint = Color.White
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.barcode_scanner_register_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White
-                )
-            }
-        }
+        BarcodeScannerOverlay(
+            onCodeScanned = { code ->
+                viewModel.saveRegisteredBarcode(code)
+                onCloseBarcodeScanner()
+            },
+            onClose = onCloseBarcodeScanner,
+            modifier = modifier
+        )
     } else {
-        AlarmScreen(
-            uiState = uiState,
-            snackbarHostState = snackbarHostState,
+        val missingPermissions = buildMissingPermissionBanners(
             hasNotificationPermission = hasNotificationPermission,
             onRequestNotificationPermission = onRequestNotificationPermission,
             hasCameraPermission = hasCameraPermission,
@@ -158,7 +134,13 @@ fun AlarmRoute(
             hasExactAlarmPermission = hasExactAlarmPermission,
             onRequestExactAlarmPermission = onRequestExactAlarmPermission,
             hasFullScreenIntentPermission = hasFullScreenIntentPermission,
-            onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission,
+            onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission
+        )
+
+        AlarmScreen(
+            uiState = uiState,
+            snackbarHostState = snackbarHostState,
+            missingPermissions = missingPermissions,
             onScanOrUpdateBarcode = onOpenBarcodeScanner,
             onClearBarcode = viewModel::clearRegisteredBarcode,
             onTimeChanged = viewModel::onTimeChanged,
@@ -172,19 +154,46 @@ fun AlarmRoute(
     }
 }
 
+@Composable
+private fun BarcodeScannerOverlay(
+    onCodeScanned: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onClose)
+    Box(modifier = modifier.fillMaxSize()) {
+        BarcodeScannerScreen(onCodeScanned = onCodeScanned)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .safeDrawingPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.barcode_scanner_close_cd),
+                    tint = Color.White
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.barcode_scanner_register_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmScreen(
     uiState: AlarmUiState,
     snackbarHostState: SnackbarHostState,
-    hasNotificationPermission: Boolean,
-    onRequestNotificationPermission: () -> Unit,
-    hasCameraPermission: Boolean,
-    onRequestCameraPermission: () -> Unit,
-    hasExactAlarmPermission: Boolean,
-    onRequestExactAlarmPermission: () -> Unit,
-    hasFullScreenIntentPermission: Boolean,
-    onRequestFullScreenIntentPermission: () -> Unit,
+    missingPermissions: List<PermissionBannerItem>,
     onScanOrUpdateBarcode: () -> Unit,
     onClearBarcode: () -> Unit,
     onTimeChanged: (Int, Int) -> Unit,
@@ -239,133 +248,30 @@ fun AlarmScreen(
                 NextAlarmBanner(nextAlarm = uiState.nextActiveAlarm)
             }
 
-            if (!hasNotificationPermission) {
-                item(key = "notification_permission_banner") {
-                    PermissionBannerCard(
-                        icon = Icons.Rounded.NotificationsActive,
-                        title = stringResource(R.string.notification_permission_banner_title),
-                        body = stringResource(R.string.notification_permission_banner_body),
-                        actionLabel = stringResource(R.string.grant_permission_button),
-                        onActionClick = onRequestNotificationPermission
-                    )
-                }
-            }
-
-            if (!hasCameraPermission) {
-                item(key = "camera_permission_banner") {
-                    PermissionBannerCard(
-                        icon = Icons.Rounded.CameraAlt,
-                        title = stringResource(R.string.camera_permission_banner_title),
-                        body = stringResource(R.string.camera_permission_banner_body),
-                        actionLabel = stringResource(R.string.grant_permission_button),
-                        onActionClick = onRequestCameraPermission
-                    )
-                }
-            }
-
-            if (!hasExactAlarmPermission) {
-                item(key = "exact_alarm_permission_banner") {
-                    PermissionBannerCard(
-                        icon = Icons.Rounded.Schedule,
-                        title = stringResource(R.string.exact_alarm_permission_banner_title),
-                        body = stringResource(R.string.exact_alarm_permission_banner_body),
-                        actionLabel = stringResource(R.string.open_settings_button),
-                        onActionClick = onRequestExactAlarmPermission
-                    )
-                }
-            }
-
-            if (!hasFullScreenIntentPermission) {
-                item(key = "fullscreen_permission_banner") {
-                    PermissionBannerCard(
-                        icon = Icons.Rounded.Fullscreen,
-                        title = stringResource(R.string.fullscreen_permission_banner_title),
-                        body = stringResource(R.string.fullscreen_permission_banner_body),
-                        actionLabel = stringResource(R.string.open_settings_button),
-                        onActionClick = onRequestFullScreenIntentPermission
-                    )
-                }
+            items(
+                items = missingPermissions,
+                key = { it.key }
+            ) { banner ->
+                PermissionBannerCard(banner = banner)
             }
 
             item(key = "barcode_config_card") {
                 BarcodeConfigCard(
                     registeredBarcode = uiState.registeredBarcode,
-                    onScanOrUpdate = onScanOrUpdateBarcode,
-                    onClear = onClearBarcode
+                    onScanOrUpdate = onScanOrUpdateBarcode
                 )
             }
 
             item(key = "alarm_creator") {
-                ElevatedCard(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = stringResource(R.string.set_alarm_section_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            IconButton(onClick = onToggleTimeInputMode) {
-                                Icon(
-                                    imageVector = if (uiState.useKeyboardTimeInput) {
-                                        Icons.Rounded.AccessTime
-                                    } else {
-                                        Icons.Rounded.Keyboard
-                                    },
-                                    contentDescription = stringResource(R.string.switch_time_input_cd)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        if (uiState.useKeyboardTimeInput) {
-                            TimeInput(state = timePickerState)
-                        } else {
-                            TimePicker(state = timePickerState)
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        OutlinedTextField(
-                            value = uiState.labelInput,
-                            onValueChange = onLabelChanged,
-                            label = { Text(stringResource(R.string.alarm_label_hint)) },
-                            placeholder = { Text(stringResource(R.string.alarm_label_placeholder)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Button(
-                            onClick = {
-                                onSaveAlarm(timePickerState.hour, timePickerState.minute)
-                            },
-                            enabled = !uiState.isSaving,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AlarmAdd,
-                                contentDescription = null
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = stringResource(R.string.save_alarm_button))
-                        }
+                AlarmCreatorCard(
+                    uiState = uiState,
+                    timePickerState = timePickerState,
+                    onLabelChanged = onLabelChanged,
+                    onToggleTimeInputMode = onToggleTimeInputMode,
+                    onSaveAlarm = {
+                        onSaveAlarm(timePickerState.hour, timePickerState.minute)
                     }
-                }
+                )
             }
 
             item(key = "saved_alarms_header") {
@@ -398,16 +304,122 @@ fun AlarmScreen(
 }
 
 @Composable
+private fun SectionCard(
+    modifier: Modifier = Modifier,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ElevatedCard(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalAlignment = horizontalAlignment,
+            verticalArrangement = verticalArrangement,
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun ButtonLabel(
+    icon: ImageVector,
+    text: String
+) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null
+    )
+    Spacer(modifier = Modifier.width(8.dp))
+    Text(text = text)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlarmCreatorCard(
+    uiState: AlarmUiState,
+    timePickerState: TimePickerState,
+    onLabelChanged: (String) -> Unit,
+    onToggleTimeInputMode: () -> Unit,
+    onSaveAlarm: () -> Unit
+) {
+    SectionCard(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = stringResource(R.string.set_alarm_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            IconButton(onClick = onToggleTimeInputMode) {
+                Icon(
+                    imageVector = if (uiState.useKeyboardTimeInput) {
+                        Icons.Rounded.AccessTime
+                    } else {
+                        Icons.Rounded.Keyboard
+                    },
+                    contentDescription = stringResource(R.string.switch_time_input_cd)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (uiState.useKeyboardTimeInput) {
+            TimeInput(state = timePickerState)
+        } else {
+            TimePicker(state = timePickerState)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = uiState.labelInput,
+            onValueChange = onLabelChanged,
+            label = { Text(stringResource(R.string.alarm_label_hint)) },
+            placeholder = { Text(stringResource(R.string.alarm_label_placeholder)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Button(
+            onClick = onSaveAlarm,
+            enabled = !uiState.isSaving,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+        ) {
+            ButtonLabel(
+                icon = Icons.Rounded.AlarmAdd,
+                text = stringResource(R.string.save_alarm_button)
+            )
+        }
+    }
+}
+
+@Composable
 private fun NextAlarmBanner(nextAlarm: Alarm?) {
+    val isActive = nextAlarm != null
+    val containerColor = if (isActive) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = if (isActive) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (nextAlarm != null) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            }
-        )
+        colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Row(
             modifier = Modifier
@@ -418,11 +430,7 @@ private fun NextAlarmBanner(nextAlarm: Alarm?) {
             Icon(
                 imageVector = Icons.Rounded.Alarm,
                 contentDescription = null,
-                tint = if (nextAlarm != null) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                tint = contentColor
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
@@ -432,24 +440,14 @@ private fun NextAlarmBanner(nextAlarm: Alarm?) {
                     stringResource(R.string.no_active_alarm_banner)
                 },
                 style = MaterialTheme.typography.titleSmall,
-                color = if (nextAlarm != null) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                color = contentColor
             )
         }
     }
 }
 
 @Composable
-private fun PermissionBannerCard(
-    icon: ImageVector,
-    title: String,
-    body: String,
-    actionLabel: String,
-    onActionClick: () -> Unit
-) {
+private fun PermissionBannerCard(banner: PermissionBannerItem) {
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -459,24 +457,24 @@ private fun PermissionBannerCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = banner.icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = title,
+                    text = stringResource(banner.titleRes),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = body,
+                    text = stringResource(banner.bodyRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TextButton(onClick = onActionClick) {
-                Text(text = actionLabel)
+            TextButton(onClick = banner.onAction) {
+                Text(text = stringResource(banner.actionLabelRes))
             }
         }
     }
@@ -485,70 +483,56 @@ private fun PermissionBannerCard(
 @Composable
 private fun BarcodeConfigCard(
     registeredBarcode: String?,
-    onScanOrUpdate: () -> Unit,
-    onClear: () -> Unit
+    onScanOrUpdate: () -> Unit
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    val hasRegisteredCode = !registeredBarcode.isNullOrBlank()
+    SectionCard(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.QrCodeScanner,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = stringResource(R.string.barcode_section_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Text(
-                text = if (!registeredBarcode.isNullOrBlank()) {
-                    stringResource(R.string.barcode_registered_label, registeredBarcode)
-                } else {
-                    stringResource(R.string.barcode_not_registered_label)
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Icon(
+                imageVector = Icons.Rounded.QrCodeScanner,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
             )
+            Text(
+                text = stringResource(R.string.barcode_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Text(
+            text = if (hasRegisteredCode) {
+                stringResource(R.string.barcode_registered_label, registeredBarcode)
+            } else {
+                stringResource(R.string.barcode_not_registered_label)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilledTonalButton(
+                onClick = onScanOrUpdate,
+                modifier = Modifier.weight(1f)
             ) {
-                FilledTonalButton(
-                    onClick = onScanOrUpdate,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCodeScanner,
-                        contentDescription = null
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (!registeredBarcode.isNullOrBlank()) {
-                            stringResource(R.string.barcode_update_button)
+                ButtonLabel(
+                    icon = Icons.Rounded.QrCodeScanner,
+                    text = stringResource(
+                        if (hasRegisteredCode) {
+                            R.string.barcode_update_button
                         } else {
-                            stringResource(R.string.barcode_register_button)
+                            R.string.barcode_register_button
                         }
                     )
-                }
-
-                if (!registeredBarcode.isNullOrBlank()) {
-                    OutlinedButton(onClick = onClear) {
-                        Text(text = stringResource(R.string.barcode_clear_button))
-                    }
-                }
+                )
             }
+
         }
     }
 }
@@ -601,15 +585,11 @@ private fun AlarmItemCard(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
-                val subtitle = if (alarm.label.isNotBlank()) {
-                    alarm.label
-                } else if (alarm.isEnabled) {
-                    stringResource(R.string.alarm_active_status)
-                } else {
-                    stringResource(R.string.alarm_inactive_status)
-                }
+                val statusLabel = stringResource(
+                    if (alarm.isEnabled) R.string.alarm_active_status else R.string.alarm_inactive_status
+                )
                 Text(
-                    text = subtitle,
+                    text = alarm.label.ifBlank { statusLabel },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -630,6 +610,75 @@ private fun AlarmItemCard(
             }
         }
     }
+}
+
+private fun buildMissingPermissionBanners(
+    hasNotificationPermission: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    hasCameraPermission: Boolean,
+    onRequestCameraPermission: () -> Unit,
+    hasExactAlarmPermission: Boolean,
+    onRequestExactAlarmPermission: () -> Unit,
+    hasFullScreenIntentPermission: Boolean,
+    onRequestFullScreenIntentPermission: () -> Unit
+): List<PermissionBannerItem> = buildList {
+    if (!hasNotificationPermission) {
+        add(
+            PermissionBannerItem(
+                key = "notification_permission_banner",
+                icon = Icons.Rounded.NotificationsActive,
+                titleRes = R.string.notification_permission_banner_title,
+                bodyRes = R.string.notification_permission_banner_body,
+                actionLabelRes = R.string.grant_permission_button,
+                onAction = onRequestNotificationPermission
+            )
+        )
+    }
+    if (!hasCameraPermission) {
+        add(
+            PermissionBannerItem(
+                key = "camera_permission_banner",
+                icon = Icons.Rounded.CameraAlt,
+                titleRes = R.string.camera_permission_banner_title,
+                bodyRes = R.string.camera_permission_banner_body,
+                actionLabelRes = R.string.grant_permission_button,
+                onAction = onRequestCameraPermission
+            )
+        )
+    }
+    if (!hasExactAlarmPermission) {
+        add(
+            PermissionBannerItem(
+                key = "exact_alarm_permission_banner",
+                icon = Icons.Rounded.Schedule,
+                titleRes = R.string.exact_alarm_permission_banner_title,
+                bodyRes = R.string.exact_alarm_permission_banner_body,
+                actionLabelRes = R.string.open_settings_button,
+                onAction = onRequestExactAlarmPermission
+            )
+        )
+    }
+    if (!hasFullScreenIntentPermission) {
+        add(
+            PermissionBannerItem(
+                key = "fullscreen_permission_banner",
+                icon = Icons.Rounded.Fullscreen,
+                titleRes = R.string.fullscreen_permission_banner_title,
+                bodyRes = R.string.fullscreen_permission_banner_body,
+                actionLabelRes = R.string.open_settings_button,
+                onAction = onRequestFullScreenIntentPermission
+            )
+        )
+    }
+}
+
+private fun AlarmUiEvent.toMessage(resources: Resources): String = when (this) {
+    is AlarmUiEvent.Saved -> resources.getString(R.string.alarm_saved_message, formattedTime)
+    is AlarmUiEvent.Enabled -> resources.getString(R.string.alarm_enabled_message, formattedTime)
+    AlarmUiEvent.Disabled -> resources.getString(R.string.alarm_disabled_message)
+    AlarmUiEvent.Deleted -> resources.getString(R.string.alarm_deleted_message)
+    is AlarmUiEvent.BarcodeSaved -> resources.getString(R.string.barcode_saved_message, code)
+    AlarmUiEvent.BarcodeCleared -> resources.getString(R.string.barcode_cleared_message)
 }
 
 @Preview(showBackground = true)
@@ -661,14 +710,7 @@ private fun AlarmScreenPreview() {
                 useKeyboardTimeInput = true
             ),
             snackbarHostState = remember { SnackbarHostState() },
-            hasNotificationPermission = true,
-            onRequestNotificationPermission = {},
-            hasCameraPermission = true,
-            onRequestCameraPermission = {},
-            hasExactAlarmPermission = true,
-            onRequestExactAlarmPermission = {},
-            hasFullScreenIntentPermission = true,
-            onRequestFullScreenIntentPermission = {},
+            missingPermissions = emptyList(),
             onScanOrUpdateBarcode = {},
             onClearBarcode = {},
             onTimeChanged = { _, _ -> },
