@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Sveglia</string>
+    <string name="alarm_channel_name">Sveglie</string>
+    <string name="alarm_channel_description">Notifiche e suoneria per le sveglie attive</string>
+    <string name="alarm_ringing_default_title">Sveglia</string>
+    <string name="alarm_ringing_notification_text">Sveglia impostata per le %1$s</string>
+    <string name="action_dismiss">Spegni</string>
+    <string name="action_snooze">Posticipa 5 min</string>
+    <string name="screen_title">Sveglia</string>
+    <string name="set_alarm_section_title">Imposta nuova sveglia</string>
+    <string name="alarm_label_hint">Etichetta (opzionale)</string>
+    <string name="alarm_label_placeholder">Es. Palestra, Lavoro…</string>
+    <string name="save_alarm_button">Salva sveglia</string>
+    <string name="saved_alarms_title">Sveglie salvate</string>
+    <string name="no_alarms_title">Nessuna sveglia salvata</string>
+    <string name="no_alarms_subtitle">Scegli un orario qui sopra e tocca Salva sveglia.</string>
+    <string name="no_active_alarm_banner">Nessuna sveglia attiva</string>
+    <string name="next_alarm_banner">Prossima sveglia alle %1$s</string>
+    <string name="notification_permission_banner_title">Abilita le notifiche</string>
+    <string name="notification_permission_banner_body">Consenti le notifiche per visualizzare e fermare la sveglia quando suona.</string>
+    <string name="grant_permission_button">Consenti</string>
+    <string name="delete_alarm_cd">Elimina sveglia</string>
+    <string name="switch_time_input_cd">Cambia modalità inserimento orario</string>
+    <string name="alarm_saved_message">Sveglia salvata per le %1$s</string>
+    <string name="alarm_enabled_message">Sveglia attivata per le %1$s</string>
+    <string name="alarm_disabled_message">Sveglia disattivata</string>
+    <string name="alarm_deleted_message">Sveglia eliminata</string>
+    <string name="alarm_active_status">Attiva</string>
+    <string name="alarm_inactive_status">Disattivata</string>
+</resources>
