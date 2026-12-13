@@ -68,7 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.sveglia.R
-import com.example.sveglia.Scanner.BarcodeScannerScreen
+import com.example.sveglia.scanner.BarcodeScannerScreen
 import com.example.sveglia.SvegliaApplication
 import com.example.sveglia.ui.theme.SvegliaTheme
 

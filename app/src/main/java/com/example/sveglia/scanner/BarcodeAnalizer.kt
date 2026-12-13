@@ -1,4 +1,4 @@
-package com.example.sveglia.Scanner
+package com.example.sveglia.scanner
 
 import androidx.annotation.OptIn
 import androidx.camera.core.ExperimentalGetImage

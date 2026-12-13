@@ -1,4 +1,4 @@
-package com.example.sveglia.Scanner
+package com.example.sveglia.scanner
 
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border

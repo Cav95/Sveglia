@@ -49,7 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.sveglia.R
-import com.example.sveglia.Scanner.BarcodeScannerScreen
+import com.example.sveglia.scanner.BarcodeScannerScreen
 import com.example.sveglia.data.model.Alarm
 
 @Composable

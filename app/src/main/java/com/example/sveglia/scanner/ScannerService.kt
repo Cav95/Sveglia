@@ -1,4 +1,4 @@
-package com.example.sveglia.Scanner
+package com.example.sveglia.scanner
 
 import android.content.Context
 import androidx.camera.core.CameraSelector
