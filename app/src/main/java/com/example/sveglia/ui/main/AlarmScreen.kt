@@ -1,60 +1,27 @@
 package com.example.sveglia.ui.main
 
 import android.content.res.Resources
-import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccessTime
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimeInput
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -63,19 +30,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.sveglia.R
-import com.example.sveglia.Scanner.BarcodeScannerScreen
 import com.example.sveglia.data.model.Alarm
 import com.example.sveglia.ui.theme.SvegliaTheme
 import kotlinx.coroutines.flow.collectLatest
@@ -142,7 +105,6 @@ fun AlarmRoute(
             snackbarHostState = snackbarHostState,
             missingPermissions = missingPermissions,
             onScanOrUpdateBarcode = onOpenBarcodeScanner,
-            onClearBarcode = viewModel::clearRegisteredBarcode,
             onTimeChanged = viewModel::onTimeChanged,
             onLabelChanged = viewModel::onLabelChanged,
             onToggleTimeInputMode = viewModel::onToggleTimeInputMode,
@@ -154,40 +116,6 @@ fun AlarmRoute(
     }
 }
 
-@Composable
-private fun BarcodeScannerOverlay(
-    onCodeScanned: (String) -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    BackHandler(onBack = onClose)
-    Box(modifier = modifier.fillMaxSize()) {
-        BarcodeScannerScreen(onCodeScanned = onCodeScanned)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.55f))
-                .safeDrawingPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.barcode_scanner_close_cd),
-                    tint = Color.White
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.barcode_scanner_register_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlarmScreen(
@@ -195,7 +123,6 @@ fun AlarmScreen(
     snackbarHostState: SnackbarHostState,
     missingPermissions: List<PermissionBannerItem>,
     onScanOrUpdateBarcode: () -> Unit,
-    onClearBarcode: () -> Unit,
     onTimeChanged: (Int, Int) -> Unit,
     onLabelChanged: (String) -> Unit,
     onToggleTimeInputMode: () -> Unit,
@@ -303,315 +230,6 @@ fun AlarmScreen(
     }
 }
 
-@Composable
-private fun SectionCard(
-    modifier: Modifier = Modifier,
-    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
-    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    ElevatedCard(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalAlignment = horizontalAlignment,
-            verticalArrangement = verticalArrangement,
-            content = content
-        )
-    }
-}
-
-@Composable
-private fun ButtonLabel(
-    icon: ImageVector,
-    text: String
-) {
-    Icon(
-        imageVector = icon,
-        contentDescription = null
-    )
-    Spacer(modifier = Modifier.width(8.dp))
-    Text(text = text)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AlarmCreatorCard(
-    uiState: AlarmUiState,
-    timePickerState: TimePickerState,
-    onLabelChanged: (String) -> Unit,
-    onToggleTimeInputMode: () -> Unit,
-    onSaveAlarm: () -> Unit
-) {
-    SectionCard(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = stringResource(R.string.set_alarm_section_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            IconButton(onClick = onToggleTimeInputMode) {
-                Icon(
-                    imageVector = if (uiState.useKeyboardTimeInput) {
-                        Icons.Rounded.AccessTime
-                    } else {
-                        Icons.Rounded.Keyboard
-                    },
-                    contentDescription = stringResource(R.string.switch_time_input_cd)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (uiState.useKeyboardTimeInput) {
-            TimeInput(state = timePickerState)
-        } else {
-            TimePicker(state = timePickerState)
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        OutlinedTextField(
-            value = uiState.labelInput,
-            onValueChange = onLabelChanged,
-            label = { Text(stringResource(R.string.alarm_label_hint)) },
-            placeholder = { Text(stringResource(R.string.alarm_label_placeholder)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Button(
-            onClick = onSaveAlarm,
-            enabled = !uiState.isSaving,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-        ) {
-            ButtonLabel(
-                icon = Icons.Rounded.AlarmAdd,
-                text = stringResource(R.string.save_alarm_button)
-            )
-        }
-    }
-}
-
-@Composable
-private fun NextAlarmBanner(nextAlarm: Alarm?) {
-    val isActive = nextAlarm != null
-    val containerColor = if (isActive) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val contentColor = if (isActive) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Alarm,
-                contentDescription = null,
-                tint = contentColor
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = if (nextAlarm != null) {
-                    stringResource(R.string.next_alarm_banner, nextAlarm.formattedTime())
-                } else {
-                    stringResource(R.string.no_active_alarm_banner)
-                },
-                style = MaterialTheme.typography.titleSmall,
-                color = contentColor
-            )
-        }
-    }
-}
-
-@Composable
-private fun PermissionBannerCard(banner: PermissionBannerItem) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = banner.icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(banner.titleRes),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = stringResource(banner.bodyRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            TextButton(onClick = banner.onAction) {
-                Text(text = stringResource(banner.actionLabelRes))
-            }
-        }
-    }
-}
-
-@Composable
-private fun BarcodeConfigCard(
-    registeredBarcode: String?,
-    onScanOrUpdate: () -> Unit
-) {
-    val hasRegisteredCode = !registeredBarcode.isNullOrBlank()
-    SectionCard(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.QrCodeScanner,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = stringResource(R.string.barcode_section_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        Text(
-            text = if (hasRegisteredCode) {
-                stringResource(R.string.barcode_registered_label, registeredBarcode)
-            } else {
-                stringResource(R.string.barcode_not_registered_label)
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilledTonalButton(
-                onClick = onScanOrUpdate,
-                modifier = Modifier.weight(1f)
-            ) {
-                ButtonLabel(
-                    icon = Icons.Rounded.QrCodeScanner,
-                    text = stringResource(
-                        if (hasRegisteredCode) {
-                            R.string.barcode_update_button
-                        } else {
-                            R.string.barcode_register_button
-                        }
-                    )
-                )
-            }
-
-        }
-    }
-}
-
-@Composable
-private fun EmptyAlarmsCard() {
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = stringResource(R.string.no_alarms_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.no_alarms_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun AlarmItemCard(
-    alarm: Alarm,
-    onToggle: (Boolean) -> Unit,
-    onDelete: () -> Unit
-) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = alarm.formattedTime(),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (alarm.isEnabled) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-                val statusLabel = stringResource(
-                    if (alarm.isEnabled) R.string.alarm_active_status else R.string.alarm_inactive_status
-                )
-                Text(
-                    text = alarm.label.ifBlank { statusLabel },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Switch(
-                checked = alarm.isEnabled,
-                onCheckedChange = onToggle
-            )
-
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.delete_alarm_cd)
-                )
-            }
-        }
-    }
-}
-
 private fun buildMissingPermissionBanners(
     hasNotificationPermission: Boolean,
     onRequestNotificationPermission: () -> Unit,
@@ -712,7 +330,6 @@ private fun AlarmScreenPreview() {
             snackbarHostState = remember { SnackbarHostState() },
             missingPermissions = emptyList(),
             onScanOrUpdateBarcode = {},
-            onClearBarcode = {},
             onTimeChanged = { _, _ -> },
             onLabelChanged = {},
             onToggleTimeInputMode = {},
