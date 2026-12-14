@@ -13,7 +13,7 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
     private val alarmLocalDataSource by lazy {
-        DataStoreAlarmLocalDataSource(appContext)
+        DataStoreAlarmLocalDataSource(DataStoreAlarmLocalDataSource.createDataStore(appContext))
     }
 
     private val alarmScheduler by lazy {

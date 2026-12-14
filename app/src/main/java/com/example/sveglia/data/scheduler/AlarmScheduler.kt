@@ -1,5 +1,6 @@
 package com.example.sveglia.data.scheduler
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
@@ -23,6 +24,9 @@ class AndroidAlarmScheduler(
 
     override fun canScheduleExactAlarms(): Boolean = alarmManager.canScheduleExactAlarms()
 
+    // Lint can't see that setAlarmClock() is only reached after canScheduleExactAlarms()
+    // returns true. The app declares USE_EXACT_ALARM, which grants that permission.
+    @SuppressLint("MissingPermission")
     override fun schedule(alarm: Alarm, triggerAtMillis: Long): Boolean {
         val triggerIntent = buildAlarmPendingIntent(alarm)
         if (!canScheduleExactAlarms()) {

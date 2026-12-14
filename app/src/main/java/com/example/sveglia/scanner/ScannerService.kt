@@ -1,6 +1,7 @@
 package com.example.sveglia.scanner
 
 import android.content.Context
+import android.util.Log
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -52,7 +53,7 @@ fun startCameraScanner(
                 imageAnalysis
             )
         } catch (exc: Exception) {
-            exc.printStackTrace()
+            Log.e(TAG, "Unable to start the camera scanner", exc)
         }
     }, ContextCompat.getMainExecutor(context))
 }
@@ -60,8 +61,12 @@ fun startCameraScanner(
 fun stopCameraScanner(context: Context) {
     val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
     cameraProviderFuture.addListener({
-        runCatching {
+        try {
             cameraProviderFuture.get().unbindAll()
+        } catch (exc: Exception) {
+            Log.w(TAG, "Unable to stop the camera scanner", exc)
         }
     }, ContextCompat.getMainExecutor(context))
 }
+
+private const val TAG = "ScannerService"

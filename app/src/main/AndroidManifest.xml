@@ -34,16 +34,21 @@
             </intent-filter>
         </activity>
 
+        <!-- Alarm components are Direct Boot aware: they must work after a reboot even
+             before the user unlocks the phone. Their data lives in device-protected storage. -->
         <activity
             android:name=".alarm.AlarmRingActivity"
+            android:directBootAware="true"
             android:exported="false"
             android:launchMode="singleTop"
             android:showOnLockScreen="true" />
 
         <receiver
             android:name=".alarm.AlarmReceiver"
+            android:directBootAware="true"
             android:exported="false">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
@@ -53,6 +58,7 @@
 
         <service
             android:name=".alarm.AlarmService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
     </application>

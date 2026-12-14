@@ -68,6 +68,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.sveglia.R
+import com.example.sveglia.data.model.AlarmPolicy
+import com.example.sveglia.util.formatAlarmTime
+import kotlinx.coroutines.flow.map
 import com.example.sveglia.scanner.BarcodeScannerScreen
 import com.example.sveglia.SvegliaApplication
 import com.example.sveglia.ui.theme.SvegliaTheme
@@ -116,6 +119,13 @@ class AlarmRingActivity : ComponentActivity() {
                     alarmRepository.registeredBarcode.collect { code ->
                         value = RegisteredCodeState.Ready(code)
                     }
+                }
+
+                // Unknown/deleted alarm: no snooze, so it can only be stopped by dismissing it.
+                val canSnooze by produceState(initialValue = false, key1 = alarmRepository) {
+                    alarmRepository.alarms
+                        .map { alarms -> alarms.firstOrNull { it.id == alarmId }?.canSnooze == true }
+                        .collect { value = it }
                 }
 
                 var isScannerOpen by remember { mutableStateOf(false) }
@@ -219,9 +229,10 @@ class AlarmRingActivity : ComponentActivity() {
                     }
                 } else {
                     AlarmRingScreen(
-                        formattedTime = "%02d:%02d".format(hour, minute),
+                        formattedTime = formatAlarmTime(hour, minute),
                         label = label,
                         requiresBarcode = requiresBarcode,
+                        canSnooze = canSnooze,
                         isBarcodeVerified = verifiedScannedCode != null,
                         isDismissEnabled = isDismissEnabled,
                         onDismiss = {
@@ -287,7 +298,7 @@ class AlarmRingActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(stopReceiver) }
+        unregisterReceiver(stopReceiver)
         super.onDestroy()
     }
 
@@ -326,6 +337,7 @@ fun AlarmRingScreen(
     formattedTime: String,
     label: String,
     requiresBarcode: Boolean,
+    canSnooze: Boolean,
     isBarcodeVerified: Boolean,
     isDismissEnabled: Boolean,
     onDismiss: () -> Unit,
@@ -448,7 +460,7 @@ fun AlarmRingScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedButton(
+                    if (canSnooze) OutlinedButton(
                         onClick = onSnooze,
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier
@@ -461,7 +473,7 @@ fun AlarmRingScreen(
                             modifier = Modifier.padding(end = 6.dp)
                         )
                         Text(
-                            text = stringResource(R.string.action_snooze),
+                            text = stringResource(R.string.action_snooze, AlarmPolicy.SNOOZE_MINUTES),
                             maxLines = 1
                         )
                     }
@@ -502,6 +514,7 @@ private fun AlarmRingScreenPreview() {
             formattedTime = "07:30",
             label = "Sveglia lavoro",
             requiresBarcode = true,
+            canSnooze = true,
             isBarcodeVerified = false,
             isDismissEnabled = false,
             onDismiss = {},

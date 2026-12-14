@@ -2,6 +2,7 @@ package com.example.sveglia
 
 import com.example.sveglia.data.local.AlarmLocalDataSource
 import com.example.sveglia.data.model.Alarm
+import com.example.sveglia.data.model.AlarmPolicy
 import com.example.sveglia.data.model.AlarmSaveResult
 import com.example.sveglia.data.repository.AlarmRepositoryImpl
 import com.example.sveglia.data.scheduler.AlarmScheduler
@@ -11,8 +12,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.DayOfWeek
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class AlarmRepositoryImplTest {
 
@@ -80,11 +85,94 @@ class AlarmRepositoryImplTest {
         assertTrue(repository.isBarcodeMatching("anything"))
     }
 
+    @Test
+    fun `snooze is limited to MAX_SNOOZES and survives a reboot reschedule`() = runTest {
+        val dataSource = FakeAlarmLocalDataSource()
+        val scheduler = FakeAlarmScheduler()
+        var now = 1_700_000_000_000L
+        val repository = AlarmRepositoryImpl(dataSource, scheduler, nowProvider = { now })
+        val saved = (repository.createAndScheduleAlarm(7, 0, "") as AlarmSaveResult.Success).alarm
+
+        repeat(AlarmPolicy.MAX_SNOOZES) { index ->
+            val snoozedAt = repository.snoozeAlarm(saved.id)
+            assertEquals(now + AlarmPolicy.SNOOZE_MINUTES * 60_000L, snoozedAt)
+            assertEquals(index + 1, repository.getAlarm(saved.id)?.snoozeCount)
+        }
+        assertNull(repository.snoozeAlarm(saved.id))
+
+        // Reboot before the snooze fires: the snooze time must be kept.
+        val snoozeTime = repository.getAlarm(saved.id)!!.triggerAtMillis
+        now += 60_000L
+        repository.rescheduleEnabledAlarms()
+        assertEquals(snoozeTime, scheduler.scheduledAlarms[saved.id])
+        assertEquals(snoozeTime, repository.getAlarm(saved.id)?.triggerAtMillis)
+    }
+
+    @Test
+    fun `expired snooze is replaced by the next regular time on reschedule`() = runTest {
+        val dataSource = FakeAlarmLocalDataSource()
+        val scheduler = FakeAlarmScheduler()
+        var now = 1_700_000_000_000L
+        val repository = AlarmRepositoryImpl(dataSource, scheduler, nowProvider = { now })
+        val saved = (repository.createAndScheduleAlarm(7, 0, "") as AlarmSaveResult.Success).alarm
+        repository.snoozeAlarm(saved.id)
+
+        now += AlarmPolicy.SNOOZE_MINUTES * 60_000L + 1
+        repository.rescheduleEnabledAlarms()
+
+        val refreshed = repository.getAlarm(saved.id)!!
+        assertEquals(0, refreshed.snoozeCount)
+        assertTrue(refreshed.triggerAtMillis > now)
+    }
+
+    @Test
+    fun `dismissing a repeating alarm schedules its next day`() = runTest {
+        val zone = ZoneId.systemDefault()
+        // Monday 2026-05-11 07:00, right when the alarm rings.
+        val now = ZonedDateTime.of(2026, 5, 11, 7, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val dataSource = FakeAlarmLocalDataSource()
+        val scheduler = FakeAlarmScheduler()
+        val repository = AlarmRepositoryImpl(dataSource, scheduler, nowProvider = { now })
+        val saved = (
+            repository.createAndScheduleAlarm(
+                7, 0, "", repeatDays = setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY)
+            ) as AlarmSaveResult.Success
+        ).alarm
+        repository.snoozeAlarm(saved.id)
+
+        repository.onAlarmDismissed(saved.id)
+
+        val next = repository.getAlarm(saved.id)!!
+        val expected = ZonedDateTime.of(2026, 5, 13, 7, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertTrue(next.isEnabled)
+        assertEquals(0, next.snoozeCount)
+        assertEquals(expected, next.triggerAtMillis)
+        assertEquals(expected, scheduler.scheduledAlarms[saved.id])
+    }
+
+    @Test
+    fun `dismissing a one-time alarm turns it off`() = runTest {
+        val repository = AlarmRepositoryImpl(
+            FakeAlarmLocalDataSource(),
+            FakeAlarmScheduler(),
+            nowProvider = { 1_700_000_000_000L }
+        )
+        val saved = (repository.createAndScheduleAlarm(7, 0, "") as AlarmSaveResult.Success).alarm
+
+        repository.onAlarmDismissed(saved.id)
+
+        val alarm = repository.getAlarm(saved.id)!!
+        assertFalse(alarm.isEnabled)
+        assertEquals(0L, alarm.triggerAtMillis)
+    }
+
     private class FakeAlarmLocalDataSource : AlarmLocalDataSource {
         private val items = MutableStateFlow<List<Alarm>>(emptyList())
         private val barcodeFlow = MutableStateFlow<String?>(null)
         override val alarmsFlow: Flow<List<Alarm>> = items
         override val registeredBarcodeFlow: Flow<String?> = barcodeFlow
+        private val ringtoneFlow = MutableStateFlow<String?>(null)
+        override val ringtoneUriFlow: Flow<String?> = ringtoneFlow
 
         override suspend fun getAllAlarms(): List<Alarm> = items.value
 
@@ -104,6 +192,12 @@ class AlarmRepositoryImplTest {
 
         override suspend fun saveRegisteredBarcode(barcode: String?) {
             barcodeFlow.value = barcode?.trim()?.takeIf { it.isNotEmpty() }
+        }
+
+        override suspend fun getRingtoneUri(): String? = ringtoneFlow.value
+
+        override suspend fun saveRingtoneUri(uri: String?) {
+            ringtoneFlow.value = uri
         }
     }
 

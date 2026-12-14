@@ -1,6 +1,8 @@
 package com.example.sveglia.ui.main
 
 import android.content.res.Resources
+import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,20 +30,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.sveglia.R
 import com.example.sveglia.data.model.Alarm
+import com.example.sveglia.ui.permissions.AppPermissionsState
 import com.example.sveglia.ui.theme.SvegliaTheme
+import com.example.sveglia.util.AlarmTimeFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+import java.time.DayOfWeek
 
 @Immutable
 data class PermissionBannerItem(
@@ -56,26 +69,30 @@ data class PermissionBannerItem(
 @Composable
 fun AlarmRoute(
     viewModel: AlarmViewModel,
-    hasNotificationPermission: Boolean,
-    onRequestNotificationPermission: () -> Unit,
-    hasCameraPermission: Boolean,
-    onRequestCameraPermission: () -> Unit,
-    hasExactAlarmPermission: Boolean,
-    onRequestExactAlarmPermission: () -> Unit,
-    hasFullScreenIntentPermission: Boolean,
-    onRequestFullScreenIntentPermission: () -> Unit,
-    isBarcodeScannerOpen: Boolean,
-    onOpenBarcodeScanner: () -> Unit,
-    onCloseBarcodeScanner: () -> Unit,
+    permissions: AppPermissionsState,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
     val resources = LocalResources.current
+    var isBarcodeScannerOpen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(viewModel, resources) {
         viewModel.events.collectLatest { event ->
-            snackbarHostState.showSnackbar(event.toMessage(resources))
+            val message = event.toMessage(resources) { hour, minute ->
+                AlarmTimeFormatter.formatTime(context, hour, minute)
+            }
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val ringtonePicker = rememberLauncherForActivityResult(PickAlarmRingtone()) { picked ->
+        if (picked != null) viewModel.onRingtonePicked(picked.uri?.toString())
+    }
+    val ringtoneName by produceState<String?>(initialValue = null, uiState.ringtoneUri) {
+        value = uiState.ringtoneUri?.let { uri ->
+            withContext(Dispatchers.IO) { ringtoneTitle(context, uri.toUri()) }
         }
     }
 
@@ -83,29 +100,23 @@ fun AlarmRoute(
         BarcodeScannerOverlay(
             onCodeScanned = { code ->
                 viewModel.saveRegisteredBarcode(code)
-                onCloseBarcodeScanner()
+                isBarcodeScannerOpen = false
             },
-            onClose = onCloseBarcodeScanner,
+            onClose = { isBarcodeScannerOpen = false },
             modifier = modifier
         )
     } else {
-        val missingPermissions = buildMissingPermissionBanners(
-            hasNotificationPermission = hasNotificationPermission,
-            onRequestNotificationPermission = onRequestNotificationPermission,
-            hasCameraPermission = hasCameraPermission,
-            onRequestCameraPermission = onRequestCameraPermission,
-            hasExactAlarmPermission = hasExactAlarmPermission,
-            onRequestExactAlarmPermission = onRequestExactAlarmPermission,
-            hasFullScreenIntentPermission = hasFullScreenIntentPermission,
-            onRequestFullScreenIntentPermission = onRequestFullScreenIntentPermission
-        )
-
         AlarmScreen(
             uiState = uiState,
             snackbarHostState = snackbarHostState,
-            missingPermissions = missingPermissions,
-            onScanOrUpdateBarcode = onOpenBarcodeScanner,
+            missingPermissions = buildMissingPermissionBanners(permissions),
+            ringtoneName = ringtoneName,
+            onScanOrUpdateBarcode = {
+                permissions.requestCameraPermission(onGranted = { isBarcodeScannerOpen = true })
+            },
+            onChangeRingtone = { ringtonePicker.launch(uiState.ringtoneUri?.toUri()) },
             onTimeChanged = viewModel::onTimeChanged,
+            onRepeatDayToggled = viewModel::onRepeatDayToggled,
             onLabelChanged = viewModel::onLabelChanged,
             onToggleTimeInputMode = viewModel::onToggleTimeInputMode,
             onSaveAlarm = viewModel::saveAlarm,
@@ -122,8 +133,11 @@ fun AlarmScreen(
     uiState: AlarmUiState,
     snackbarHostState: SnackbarHostState,
     missingPermissions: List<PermissionBannerItem>,
+    ringtoneName: String?,
     onScanOrUpdateBarcode: () -> Unit,
+    onChangeRingtone: () -> Unit,
     onTimeChanged: (Int, Int) -> Unit,
+    onRepeatDayToggled: (DayOfWeek) -> Unit,
     onLabelChanged: (String) -> Unit,
     onToggleTimeInputMode: () -> Unit,
     onSaveAlarm: (Int, Int) -> Unit,
@@ -134,7 +148,7 @@ fun AlarmScreen(
     val timePickerState = rememberTimePickerState(
         initialHour = uiState.selectedHour,
         initialMinute = uiState.selectedMinute,
-        is24Hour = true
+        is24Hour = DateFormat.is24HourFormat(LocalContext.current)
     )
 
     LaunchedEffect(timePickerState) {
@@ -189,10 +203,18 @@ fun AlarmScreen(
                 )
             }
 
+            item(key = "ringtone_card") {
+                RingtoneCard(
+                    ringtoneName = ringtoneName,
+                    onChangeRingtone = onChangeRingtone
+                )
+            }
+
             item(key = "alarm_creator") {
                 AlarmCreatorCard(
                     uiState = uiState,
                     timePickerState = timePickerState,
+                    onRepeatDayToggled = onRepeatDayToggled,
                     onLabelChanged = onLabelChanged,
                     onToggleTimeInputMode = onToggleTimeInputMode,
                     onSaveAlarm = {
@@ -231,16 +253,9 @@ fun AlarmScreen(
 }
 
 private fun buildMissingPermissionBanners(
-    hasNotificationPermission: Boolean,
-    onRequestNotificationPermission: () -> Unit,
-    hasCameraPermission: Boolean,
-    onRequestCameraPermission: () -> Unit,
-    hasExactAlarmPermission: Boolean,
-    onRequestExactAlarmPermission: () -> Unit,
-    hasFullScreenIntentPermission: Boolean,
-    onRequestFullScreenIntentPermission: () -> Unit
+    permissions: AppPermissionsState
 ): List<PermissionBannerItem> = buildList {
-    if (!hasNotificationPermission) {
+    if (!permissions.hasNotificationPermission) {
         add(
             PermissionBannerItem(
                 key = "notification_permission_banner",
@@ -248,11 +263,11 @@ private fun buildMissingPermissionBanners(
                 titleRes = R.string.notification_permission_banner_title,
                 bodyRes = R.string.notification_permission_banner_body,
                 actionLabelRes = R.string.grant_permission_button,
-                onAction = onRequestNotificationPermission
+                onAction = permissions::requestNotificationPermission
             )
         )
     }
-    if (!hasCameraPermission) {
+    if (!permissions.hasCameraPermission) {
         add(
             PermissionBannerItem(
                 key = "camera_permission_banner",
@@ -260,11 +275,11 @@ private fun buildMissingPermissionBanners(
                 titleRes = R.string.camera_permission_banner_title,
                 bodyRes = R.string.camera_permission_banner_body,
                 actionLabelRes = R.string.grant_permission_button,
-                onAction = onRequestCameraPermission
+                onAction = { permissions.requestCameraPermission() }
             )
         )
     }
-    if (!hasExactAlarmPermission) {
+    if (!permissions.hasExactAlarmPermission) {
         add(
             PermissionBannerItem(
                 key = "exact_alarm_permission_banner",
@@ -272,11 +287,11 @@ private fun buildMissingPermissionBanners(
                 titleRes = R.string.exact_alarm_permission_banner_title,
                 bodyRes = R.string.exact_alarm_permission_banner_body,
                 actionLabelRes = R.string.open_settings_button,
-                onAction = onRequestExactAlarmPermission
+                onAction = permissions::openExactAlarmSettings
             )
         )
     }
-    if (!hasFullScreenIntentPermission) {
+    if (!permissions.hasFullScreenIntentPermission) {
         add(
             PermissionBannerItem(
                 key = "fullscreen_permission_banner",
@@ -284,19 +299,23 @@ private fun buildMissingPermissionBanners(
                 titleRes = R.string.fullscreen_permission_banner_title,
                 bodyRes = R.string.fullscreen_permission_banner_body,
                 actionLabelRes = R.string.open_settings_button,
-                onAction = onRequestFullScreenIntentPermission
+                onAction = permissions::openFullScreenIntentSettings
             )
         )
     }
 }
 
-private fun AlarmUiEvent.toMessage(resources: Resources): String = when (this) {
-    is AlarmUiEvent.Saved -> resources.getString(R.string.alarm_saved_message, formattedTime)
-    is AlarmUiEvent.Enabled -> resources.getString(R.string.alarm_enabled_message, formattedTime)
+private fun AlarmUiEvent.toMessage(
+    resources: Resources,
+    formatTime: (hour: Int, minute: Int) -> String
+): String = when (this) {
+    is AlarmUiEvent.Saved -> resources.getString(R.string.alarm_saved_message, formatTime(hour, minute))
+    is AlarmUiEvent.Enabled -> resources.getString(R.string.alarm_enabled_message, formatTime(hour, minute))
     AlarmUiEvent.Disabled -> resources.getString(R.string.alarm_disabled_message)
     AlarmUiEvent.Deleted -> resources.getString(R.string.alarm_deleted_message)
     is AlarmUiEvent.BarcodeSaved -> resources.getString(R.string.barcode_saved_message, code)
-    AlarmUiEvent.BarcodeCleared -> resources.getString(R.string.barcode_cleared_message)
+    AlarmUiEvent.RingtoneSaved -> resources.getString(R.string.ringtone_saved_message)
+    AlarmUiEvent.Error -> resources.getString(R.string.error_generic_message)
 }
 
 @Preview(showBackground = true)
@@ -312,7 +331,14 @@ private fun AlarmScreenPreview() {
                         minute = 30,
                         label = "Lavoro",
                         isEnabled = true,
-                        triggerAtMillis = 1_000_000L
+                        triggerAtMillis = 1_000_000L,
+                        repeatDays = setOf(
+                            DayOfWeek.MONDAY,
+                            DayOfWeek.TUESDAY,
+                            DayOfWeek.WEDNESDAY,
+                            DayOfWeek.THURSDAY,
+                            DayOfWeek.FRIDAY
+                        )
                     ),
                     Alarm(
                         id = 2L,
@@ -325,12 +351,16 @@ private fun AlarmScreenPreview() {
                 registeredBarcode = "8001234567890",
                 selectedHour = 7,
                 selectedMinute = 30,
+                selectedRepeatDays = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY),
                 useKeyboardTimeInput = true
             ),
             snackbarHostState = remember { SnackbarHostState() },
             missingPermissions = emptyList(),
+            ringtoneName = null,
             onScanOrUpdateBarcode = {},
+            onChangeRingtone = {},
             onTimeChanged = { _, _ -> },
+            onRepeatDayToggled = {},
             onLabelChanged = {},
             onToggleTimeInputMode = {},
             onSaveAlarm = { _, _ -> },

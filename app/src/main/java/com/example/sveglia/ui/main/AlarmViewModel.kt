@@ -3,8 +3,11 @@ package com.example.sveglia.ui.main
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.sveglia.data.model.Alarm
 import com.example.sveglia.data.model.AlarmSaveResult
 import com.example.sveglia.data.repository.AlarmRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.LocalTime
 
 class AlarmViewModel(
@@ -25,6 +29,7 @@ class AlarmViewModel(
     private data class DraftState(
         val selectedHour: Int,
         val selectedMinute: Int,
+        val selectedRepeatDays: Set<DayOfWeek> = emptySet(),
         val labelInput: String = "",
         val useKeyboardTimeInput: Boolean = false,
         val isSaving: Boolean = false
@@ -43,13 +48,16 @@ class AlarmViewModel(
     val uiState: StateFlow<AlarmUiState> = combine(
         alarmRepository.alarms,
         alarmRepository.registeredBarcode,
+        alarmRepository.ringtoneUri,
         draftState
-    ) { alarms, registeredBarcode, draft ->
+    ) { alarms, registeredBarcode, ringtoneUri, draft ->
         AlarmUiState(
             alarms = alarms,
             registeredBarcode = registeredBarcode,
+            ringtoneUri = ringtoneUri,
             selectedHour = draft.selectedHour,
             selectedMinute = draft.selectedMinute,
+            selectedRepeatDays = draft.selectedRepeatDays,
             labelInput = draft.labelInput,
             useKeyboardTimeInput = draft.useKeyboardTimeInput,
             isSaving = draft.isSaving
@@ -77,43 +85,46 @@ class AlarmViewModel(
         draftState.update { it.copy(labelInput = label.take(40)) }
     }
 
+    fun onRepeatDayToggled(day: DayOfWeek) {
+        draftState.update { draft ->
+            val days = draft.selectedRepeatDays
+            draft.copy(selectedRepeatDays = if (day in days) days - day else days + day)
+        }
+    }
+
     fun onToggleTimeInputMode() {
         draftState.update { it.copy(useKeyboardTimeInput = !it.useKeyboardTimeInput) }
     }
 
     fun saveAlarm(hour: Int = draftState.value.selectedHour, minute: Int = draftState.value.selectedMinute) {
-        if (draftState.value.isSaving) return
-        val label = draftState.value.labelInput
+        val draft = draftState.value
+        if (draft.isSaving) return
         draftState.update { it.copy(isSaving = true) }
-        viewModelScope.launch {
-            try {
-                when (val result = alarmRepository.createAndScheduleAlarm(hour, minute, label)) {
-                    is AlarmSaveResult.Success -> {
-                        draftState.update { it.copy(labelInput = "", isSaving = false) }
-                        _events.emit(AlarmUiEvent.Saved(result.alarm.formattedTime()))
-                    }
-                }
-            } finally {
-                draftState.update { it.copy(isSaving = false) }
-            }
+        launchSafely(onFinally = { draftState.update { it.copy(isSaving = false) } }) {
+            val alarm = alarmRepository.createAndScheduleAlarm(
+                hour = hour,
+                minute = minute,
+                label = draft.labelInput,
+                repeatDays = draft.selectedRepeatDays
+            ).alarm
+            draftState.update { it.copy(labelInput = "", selectedRepeatDays = emptySet()) }
+            _events.emit(AlarmUiEvent.Saved(alarm.hour, alarm.minute))
         }
     }
 
     fun setAlarmEnabled(alarmId: Long, enabled: Boolean) {
-        viewModelScope.launch {
-            val result = alarmRepository.setAlarmEnabled(alarmId, enabled)
-            if (result is AlarmSaveResult.Success) {
-                if (enabled) {
-                    _events.emit(AlarmUiEvent.Enabled(result.alarm.formattedTime()))
-                } else {
-                    _events.emit(AlarmUiEvent.Disabled)
-                }
+        launchSafely {
+            val alarm = alarmRepository.setAlarmEnabled(alarmId, enabled)?.alarm ?: return@launchSafely
+            if (enabled) {
+                _events.emit(AlarmUiEvent.Enabled(alarm.hour, alarm.minute))
+            } else {
+                _events.emit(AlarmUiEvent.Disabled)
             }
         }
     }
 
     fun deleteAlarm(alarmId: Long) {
-        viewModelScope.launch {
+        launchSafely {
             alarmRepository.deleteAlarm(alarmId)
             _events.emit(AlarmUiEvent.Deleted)
         }
@@ -122,18 +133,40 @@ class AlarmViewModel(
     fun saveRegisteredBarcode(code: String) {
         val normalized = code.trim()
         if (normalized.isEmpty()) return
-        viewModelScope.launch {
+        launchSafely {
             alarmRepository.saveRegisteredBarcode(normalized)
             _events.emit(AlarmUiEvent.BarcodeSaved(normalized))
         }
     }
 
-    fun clearRegisteredBarcode() {
-        viewModelScope.launch {
-            alarmRepository.saveRegisteredBarcode(null)
-            _events.emit(AlarmUiEvent.BarcodeCleared)
+    /** [uri] null means "use the system default alarm sound". */
+    fun onRingtonePicked(uri: String?) {
+        launchSafely {
+            alarmRepository.saveRingtoneUri(uri)
+            _events.emit(AlarmUiEvent.RingtoneSaved)
         }
     }
+
+    /** Runs [block]; a failure is reported to the UI as [AlarmUiEvent.Error] instead of crashing. */
+    private fun launchSafely(
+        onFinally: () -> Unit = {},
+        block: suspend () -> Unit
+    ): Job = viewModelScope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _events.emit(AlarmUiEvent.Error)
+        } finally {
+            onFinally()
+        }
+    }
+
+    private val AlarmSaveResult.alarm: Alarm
+        get() = when (this) {
+            is AlarmSaveResult.Success -> alarm
+        }
 
     companion object {
         fun factory(alarmRepository: AlarmRepository): ViewModelProvider.Factory =

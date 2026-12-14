@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +22,9 @@ import androidx.compose.material.icons.rounded.AlarmAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,17 +44,28 @@ import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.sveglia.R
 import com.example.sveglia.scanner.BarcodeScannerScreen
 import com.example.sveglia.data.model.Alarm
+import com.example.sveglia.util.AlarmTimeFormatter
+import com.example.sveglia.util.formatAlarmTime
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
 
 @Composable
 fun BarcodeScannerOverlay(
@@ -123,6 +138,7 @@ private fun ButtonLabel(
 fun AlarmCreatorCard(
     uiState: AlarmUiState,
     timePickerState: TimePickerState,
+    onRepeatDayToggled: (DayOfWeek) -> Unit,
     onLabelChanged: (String) -> Unit,
     onToggleTimeInputMode: () -> Unit,
     onSaveAlarm: () -> Unit
@@ -157,6 +173,13 @@ fun AlarmCreatorCard(
         } else {
             TimePicker(state = timePickerState)
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        RepeatDaysSelector(
+            selectedDays = uiState.selectedRepeatDays,
+            onDayToggled = onRepeatDayToggled
+        )
 
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -218,7 +241,9 @@ fun NextAlarmBanner(nextAlarm: Alarm?) {
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = if (nextAlarm != null) {
-                    stringResource(R.string.next_alarm_banner, nextAlarm.formattedTime())
+                    // Uses the real trigger time, so a snoozed alarm shows its snooze time.
+                    val trigger = Instant.ofEpochMilli(nextAlarm.triggerAtMillis).atZone(ZoneId.systemDefault())
+                    stringResource(R.string.next_alarm_banner, formatAlarmTime(trigger.hour, trigger.minute))
                 } else {
                     stringResource(R.string.no_active_alarm_banner)
                 },
@@ -358,7 +383,7 @@ fun AlarmItemCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = alarm.formattedTime(),
+                    text = formatAlarmTime(alarm.hour, alarm.minute),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (alarm.isEnabled) {
@@ -373,6 +398,13 @@ fun AlarmItemCard(
                 Text(
                     text = alarm.label.ifBlank { statusLabel },
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = repeatSummary(alarm.repeatDays),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -393,3 +425,112 @@ fun AlarmItemCard(
         }
     }
 }
+
+@Composable
+fun RingtoneCard(
+    ringtoneName: String?,
+    onChangeRingtone: () -> Unit
+) {
+    SectionCard(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = stringResource(R.string.ringtone_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Text(
+            text = ringtoneName ?: stringResource(R.string.ringtone_default),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        FilledTonalButton(
+            onClick = onChangeRingtone,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            ButtonLabel(
+                icon = Icons.Rounded.MusicNote,
+                text = stringResource(R.string.ringtone_change_button)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RepeatDaysSelector(
+    selectedDays: Set<DayOfWeek>,
+    onDayToggled: (DayOfWeek) -> Unit
+) {
+    val locale = currentLocale()
+    val days = remember(locale) { AlarmTimeFormatter.orderedDaysOfWeek(locale) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(R.string.repeat_section_title),
+            style = MaterialTheme.typography.titleSmall
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            days.forEach { day ->
+                val isSelected = day in selectedDays
+                val fullName = day.getDisplayName(TextStyle.FULL, locale)
+                Surface(
+                    checked = isSelected,
+                    onCheckedChange = { onDayToggled(day) },
+                    shape = CircleShape,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .aspectRatio(1f)
+                        .semantics { contentDescription = fullName }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = day.getDisplayName(TextStyle.SHORT, locale),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = repeatSummary(selectedDays),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun repeatSummary(days: Set<DayOfWeek>): String = when (days.size) {
+    0 -> stringResource(R.string.repeat_once)
+    7 -> stringResource(R.string.repeat_every_day)
+    else -> AlarmTimeFormatter.formatDays(days, currentLocale())
+}
+
+@Composable
+private fun currentLocale(): Locale = LocalConfiguration.current.locales[0]

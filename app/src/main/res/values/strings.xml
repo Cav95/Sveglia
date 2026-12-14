@@ -6,7 +6,7 @@
     <string name="alarm_ringing_notification_text">Sveglia impostata per le %1$s</string>
     <string name="action_dismiss">Spegni</string>
     <string name="action_scan_to_dismiss">Scansiona per spegnere</string>
-    <string name="action_snooze">Posticipa 5 min</string>
+    <string name="action_snooze">Posticipa %1$d min</string>
     <string name="screen_title">Sveglia</string>
     <string name="set_alarm_section_title">Imposta nuova sveglia</string>
     <string name="alarm_label_hint">Etichetta (opzionale)</string>
@@ -40,9 +40,7 @@
     <string name="barcode_not_registered_label">Nessun codice registrato. La sveglia può essere spenta normalmente.</string>
     <string name="barcode_register_button">Registra codice</string>
     <string name="barcode_update_button">Cambia / Aggiorna codice</string>
-    <string name="barcode_clear_button">Rimuovi</string>
     <string name="barcode_saved_message">Codice registrato: %1$s</string>
-    <string name="barcode_cleared_message">Codice a barre rimosso</string>
     <string name="barcode_scanner_register_title">Inquadra il codice da registrare</string>
     <string name="barcode_scanner_dismiss_title">Inquadra il codice registrato per spegnere</string>
     <string name="barcode_scanner_close_cd">Chiudi scanner</string>
@@ -53,4 +51,12 @@
     <string name="camera_permission_dialog_title">Permesso fotocamera necessario</string>
     <string name="camera_permission_dialog_body">Per scansionare il codice a barre è necessario consentire l\'accesso alla fotocamera.</string>
     <string name="action_cancel">Annulla</string>
+    <string name="repeat_section_title">Ripeti</string>
+    <string name="repeat_once">Una volta</string>
+    <string name="repeat_every_day">Ogni giorno</string>
+    <string name="ringtone_section_title">Suoneria</string>
+    <string name="ringtone_default">Suoneria sveglia predefinita</string>
+    <string name="ringtone_change_button">Cambia suoneria</string>
+    <string name="ringtone_saved_message">Suoneria aggiornata</string>
+    <string name="error_generic_message">Si è verificato un errore. Riprova.</string>
 </resources>
