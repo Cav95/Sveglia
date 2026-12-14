@@ -59,7 +59,8 @@ class AlarmViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = AlarmUiState(
             selectedHour = initialTime.hour,
-            selectedMinute = initialTime.minute
+            selectedMinute = initialTime.minute,
+            isLoading = true
         )
     )
 

@@ -70,6 +70,23 @@ class AlarmViewModelTest {
     }
 
     @Test
+    fun `uiState is loading until storage emits`() = runTest(testDispatcher) {
+        val viewModel = AlarmViewModel(
+            alarmRepository = FakeAlarmRepository(),
+            initialTime = LocalTime.of(7, 30)
+        )
+        assertEquals(true, viewModel.uiState.value.isLoading)
+
+        val stateJob = launch {
+            viewModel.uiState.collect {}
+        }
+        advanceUntilIdle()
+
+        assertEquals(false, viewModel.uiState.value.isLoading)
+        stateJob.cancel()
+    }
+
+    @Test
     fun `saveRegisteredBarcode updates uiState and emits BarcodeSaved event`() = runTest(testDispatcher) {
         val repository = FakeAlarmRepository()
         val viewModel = AlarmViewModel(

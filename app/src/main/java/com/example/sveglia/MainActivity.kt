@@ -7,12 +7,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,17 +27,24 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.sveglia.ui.main.AlarmRoute
 import com.example.sveglia.ui.main.AlarmViewModel
 import com.example.sveglia.ui.theme.SvegliaTheme
 
 class MainActivity : ComponentActivity() {
+
+    private val repository by lazy {
+        (application as SvegliaApplication).appContainer.alarmRepository
+    }
+
+    private val alarmViewModel: AlarmViewModel by viewModels {
+        AlarmViewModel.factory(repository)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        val repository = (application as SvegliaApplication).appContainer.alarmRepository
+        setUpSplashScreen()
 
         setContent {
             SvegliaTheme {
@@ -119,10 +130,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val alarmViewModel: AlarmViewModel = viewModel(
-                    factory = AlarmViewModel.factory(repository)
-                )
-
                 AlarmRoute(
                     viewModel = alarmViewModel,
                     hasNotificationPermission = hasNotificationPermission,
@@ -138,6 +145,36 @@ class MainActivity : ComponentActivity() {
                     onCloseBarcodeScanner = { isBarcodeScannerOpen = false }
                 )
             }
+        }
+    }
+
+    /**
+     * The system splash screen (themed in Theme.Sveglia) is kept on screen until the saved
+     * alarms are read from storage, or at most [MAX_SPLASH_DURATION_MS], then fades out.
+     */
+    private fun setUpSplashScreen() {
+        val splashStart = SystemClock.uptimeMillis()
+        val content: View = findViewById(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    val timedOut = SystemClock.uptimeMillis() - splashStart >= MAX_SPLASH_DURATION_MS
+                    return if (!alarmViewModel.uiState.value.isLoading || timedOut) {
+                        content.viewTreeObserver.removeOnPreDrawListener(this)
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+        )
+
+        splashScreen.setOnExitAnimationListener { splashView ->
+            splashView.animate()
+                .alpha(0f)
+                .setDuration(SPLASH_EXIT_ANIMATION_MS)
+                .withEndAction { splashView.remove() }
+                .start()
         }
     }
 
@@ -175,5 +212,10 @@ class MainActivity : ComponentActivity() {
             Uri.fromParts("package", packageName, null)
         )
         startActivity(intent)
+    }
+
+    private companion object {
+        const val MAX_SPLASH_DURATION_MS = 1_500L
+        const val SPLASH_EXIT_ANIMATION_MS = 300L
     }
 }

@@ -9,7 +9,9 @@ data class AlarmUiState(
     val selectedMinute: Int = 30,
     val labelInput: String = "",
     val useKeyboardTimeInput: Boolean = false,
-    val isSaving: Boolean = false
+    val isSaving: Boolean = false,
+    /** True until the first alarms/barcode values have been read from storage. */
+    val isLoading: Boolean = false
 ) {
     val nextActiveAlarm: Alarm?
         get() = alarms

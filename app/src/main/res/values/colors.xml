@@ -2,4 +2,8 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Splash screen: matches the static light palette in ui/theme/Theme.kt -->
+    <color name="splash_background">#FF1B6B52</color>
+    <color name="splash_icon">#FFFFFFFF</color>
 </resources>
