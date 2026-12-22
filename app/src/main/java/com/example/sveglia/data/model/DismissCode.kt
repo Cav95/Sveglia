@@ -12,7 +12,7 @@ enum class DismissCodeType { BARCODE, NFC }
  *
  * Build instances with [of], [barcode] or [nfcTag]: they normalize the value.
  */
-data class DismissCode private constructor(
+data class DismissCode (
     val type: DismissCodeType,
     val value: String
 ) {
