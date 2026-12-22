@@ -23,7 +23,11 @@ import androidx.core.net.toUri
 import com.example.sveglia.R
 import com.example.sveglia.SvegliaApplication
 import com.example.sveglia.data.model.AlarmPolicy
+import com.example.sveglia.data.model.DismissCode
+import com.example.sveglia.data.model.DismissCodeType
+import com.example.sveglia.data.model.enforceable
 import com.example.sveglia.data.repository.AlarmRepository
+import com.example.sveglia.scanner.isNfcSupported
 import com.example.sveglia.util.AlarmTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -37,7 +41,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Plays the alarm in the foreground. It keeps ringing until the alarm is dismissed
- * (with the registered barcode, if any) or snoozed: there is intentionally no timeout.
+ * (with the registered barcode or NFC tag, if any) or snoozed: there is intentionally no timeout.
  */
 class AlarmService : Service() {
 
@@ -77,7 +81,7 @@ class AlarmService : Service() {
         // Must be called right away; the strictest notification is shown until settings load.
         startForeground(
             NOTIFICATION_ID,
-            buildAlarmNotification(alarmId, hour, minute, label, requiresBarcode = true, canSnooze = false),
+            buildAlarmNotification(alarmId, hour, minute, label, requiresCode = true, canSnooze = false),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         )
 
@@ -94,7 +98,7 @@ class AlarmService : Service() {
                         hour = hour,
                         minute = minute,
                         label = label,
-                        requiresBarcode = settings.requiresBarcode,
+                        requiresCode = settings.requiresCode,
                         canSnooze = settings.canSnooze
                     )
                 )
@@ -105,7 +109,7 @@ class AlarmService : Service() {
     private suspend fun loadRingSettings(alarmId: Long): RingSettings = try {
         RingSettings(
             ringtoneUri = repository.getRingtoneUri()?.toUri(),
-            requiresBarcode = !repository.getRegisteredBarcode().isNullOrBlank(),
+            requiresCode = repository.getRegisteredCode().enforceable(isNfcSupported()) != null,
             canSnooze = repository.getAlarm(alarmId)?.canSnooze == true
         )
     } catch (e: CancellationException) {
@@ -117,9 +121,11 @@ class AlarmService : Service() {
 
     private fun dismissAlarm(intent: Intent) {
         val alarmId = intent.getLongExtra(AlarmReceiver.EXTRA_ALARM_ID, currentAlarmId)
-        val scannedCode = intent.getStringExtra(EXTRA_SCANNED_BARCODE).orEmpty()
+        val scannedCode = DismissCodeType.entries
+            .firstOrNull { it.name == intent.getStringExtra(EXTRA_SCANNED_CODE_TYPE) }
+            ?.let { type -> DismissCode.of(type, intent.getStringExtra(EXTRA_SCANNED_CODE).orEmpty()) }
         serviceScope.launch {
-            if (!repository.isBarcodeMatching(scannedCode)) return@launch
+            if (!repository.isCodeMatching(scannedCode, nfcSupported = isNfcSupported())) return@launch
             try {
                 if (alarmId != -1L) repository.onAlarmDismissed(alarmId)
             } finally {
@@ -247,7 +253,7 @@ class AlarmService : Service() {
         hour: Int,
         minute: Int,
         label: String,
-        requiresBarcode: Boolean,
+        requiresCode: Boolean,
         canSnooze: Boolean
     ): Notification {
         val formattedTime = AlarmTimeFormatter.formatTime(this, hour, minute)
@@ -269,12 +275,12 @@ class AlarmService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val dismissPendingIntent = if (requiresBarcode) {
+        val dismissPendingIntent = if (requiresCode) {
             fullScreenPendingIntent
         } else {
             servicePendingIntent(ACTION_DISMISS_ALARM, alarmId, REQUEST_CODE_DISMISS)
         }
-        val dismissActionTitle = if (requiresBarcode) {
+        val dismissActionTitle = if (requiresCode) {
             getString(R.string.action_scan_to_dismiss)
         } else {
             getString(R.string.action_dismiss)
@@ -323,12 +329,12 @@ class AlarmService : Service() {
 
     private data class RingSettings(
         val ringtoneUri: Uri?,
-        val requiresBarcode: Boolean,
+        val requiresCode: Boolean,
         val canSnooze: Boolean
     ) {
         companion object {
-            /** Used if storage can't be read in time: default sound, barcode required, no snooze. */
-            val DEFAULT = RingSettings(ringtoneUri = null, requiresBarcode = true, canSnooze = false)
+            /** Used if storage can't be read in time: default sound, code required, no snooze. */
+            val DEFAULT = RingSettings(ringtoneUri = null, requiresCode = true, canSnooze = false)
         }
     }
 
@@ -337,7 +343,10 @@ class AlarmService : Service() {
         const val ACTION_DISMISS_ALARM = "com.example.sveglia.ACTION_DISMISS_ALARM"
         const val ACTION_SNOOZE_ALARM = "com.example.sveglia.ACTION_SNOOZE_ALARM"
         const val ACTION_ALARM_STOPPED = "com.example.sveglia.ACTION_ALARM_STOPPED"
-        const val EXTRA_SCANNED_BARCODE = "com.example.sveglia.EXTRA_SCANNED_BARCODE"
+        /** Value of the barcode or NFC tag presented to dismiss the alarm. */
+        const val EXTRA_SCANNED_CODE = "com.example.sveglia.EXTRA_SCANNED_CODE"
+        /** [DismissCodeType] name of [EXTRA_SCANNED_CODE]. */
+        const val EXTRA_SCANNED_CODE_TYPE = "com.example.sveglia.EXTRA_SCANNED_CODE_TYPE"
 
         private const val TAG = "AlarmService"
         private const val CHANNEL_ID = "sveglia_alarm_channel"

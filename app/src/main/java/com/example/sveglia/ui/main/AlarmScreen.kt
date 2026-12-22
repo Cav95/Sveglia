@@ -48,6 +48,12 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.sveglia.R
 import com.example.sveglia.data.model.Alarm
+import com.example.sveglia.data.model.DismissCode
+import com.example.sveglia.data.model.DismissCodeType
+import com.example.sveglia.scanner.NfcStatus
+import com.example.sveglia.scanner.NfcTagReaderEffect
+import com.example.sveglia.scanner.openNfcSettings
+import com.example.sveglia.scanner.rememberNfcStatus
 import com.example.sveglia.ui.permissions.AppPermissionsState
 import com.example.sveglia.ui.theme.SvegliaTheme
 import com.example.sveglia.util.AlarmTimeFormatter
@@ -76,7 +82,9 @@ fun AlarmRoute(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val resources = LocalResources.current
-    var isBarcodeScannerOpen by rememberSaveable { mutableStateOf(false) }
+    /** Which kind of dismiss code is being registered right now, if any. */
+    var registeringCodeType by rememberSaveable { mutableStateOf<DismissCodeType?>(null) }
+    val nfcStatus = rememberNfcStatus()
 
     LaunchedEffect(viewModel, resources) {
         viewModel.events.collectLatest { event ->
@@ -96,24 +104,47 @@ fun AlarmRoute(
         }
     }
 
-    if (isBarcodeScannerOpen) {
-        BarcodeScannerOverlay(
-            onCodeScanned = { code ->
-                viewModel.saveRegisteredBarcode(code)
-                isBarcodeScannerOpen = false
+    NfcTagReaderEffect(
+        enabled = registeringCodeType == DismissCodeType.NFC && nfcStatus == NfcStatus.ENABLED,
+        onTagRead = { code ->
+            viewModel.saveRegisteredCode(code)
+            registeringCodeType = null
+        }
+    )
+
+    when (registeringCodeType) {
+        DismissCodeType.BARCODE -> BarcodeScannerOverlay(
+            onCodeScanned = { raw ->
+                DismissCode.barcode(raw)?.let(viewModel::saveRegisteredCode)
+                registeringCodeType = null
             },
-            onClose = { isBarcodeScannerOpen = false },
+            onClose = { registeringCodeType = null },
             modifier = modifier
         )
-    } else {
-        AlarmScreen(
+        DismissCodeType.NFC -> NfcTagPrompt(
+            title = stringResource(R.string.nfc_register_title),
+            nfcStatus = nfcStatus,
+            errorMessage = null,
+            onClose = { registeringCodeType = null },
+            onOpenNfcSettings = context::openNfcSettings,
+            modifier = modifier
+        )
+        null -> AlarmScreen(
             uiState = uiState,
             snackbarHostState = snackbarHostState,
-            missingPermissions = buildMissingPermissionBanners(permissions),
+            missingPermissions = buildMissingPermissionBanners(
+                permissions = permissions,
+                // The camera is not needed when an NFC tag is used to dismiss alarms.
+                needsCamera = uiState.registeredCode?.type != DismissCodeType.NFC
+            ),
             ringtoneName = ringtoneName,
-            onScanOrUpdateBarcode = {
-                permissions.requestCameraPermission(onGranted = { isBarcodeScannerOpen = true })
+            nfcStatus = nfcStatus,
+            onScanBarcode = {
+                permissions.requestCameraPermission(
+                    onGranted = { registeringCodeType = DismissCodeType.BARCODE }
+                )
             },
+            onReadNfcTag = { registeringCodeType = DismissCodeType.NFC },
             onChangeRingtone = { ringtonePicker.launch(uiState.ringtoneUri?.toUri()) },
             onTimeChanged = viewModel::onTimeChanged,
             onRepeatDayToggled = viewModel::onRepeatDayToggled,
@@ -134,7 +165,9 @@ fun AlarmScreen(
     snackbarHostState: SnackbarHostState,
     missingPermissions: List<PermissionBannerItem>,
     ringtoneName: String?,
-    onScanOrUpdateBarcode: () -> Unit,
+    nfcStatus: NfcStatus,
+    onScanBarcode: () -> Unit,
+    onReadNfcTag: () -> Unit,
     onChangeRingtone: () -> Unit,
     onTimeChanged: (Int, Int) -> Unit,
     onRepeatDayToggled: (DayOfWeek) -> Unit,
@@ -196,10 +229,12 @@ fun AlarmScreen(
                 PermissionBannerCard(banner = banner)
             }
 
-            item(key = "barcode_config_card") {
-                BarcodeConfigCard(
-                    registeredBarcode = uiState.registeredBarcode,
-                    onScanOrUpdate = onScanOrUpdateBarcode
+            item(key = "dismiss_code_config_card") {
+                DismissCodeConfigCard(
+                    registeredCode = uiState.registeredCode,
+                    nfcStatus = nfcStatus,
+                    onScanBarcode = onScanBarcode,
+                    onReadNfcTag = onReadNfcTag
                 )
             }
 
@@ -253,7 +288,8 @@ fun AlarmScreen(
 }
 
 private fun buildMissingPermissionBanners(
-    permissions: AppPermissionsState
+    permissions: AppPermissionsState,
+    needsCamera: Boolean
 ): List<PermissionBannerItem> = buildList {
     if (!permissions.hasNotificationPermission) {
         add(
@@ -267,7 +303,7 @@ private fun buildMissingPermissionBanners(
             )
         )
     }
-    if (!permissions.hasCameraPermission) {
+    if (needsCamera && !permissions.hasCameraPermission) {
         add(
             PermissionBannerItem(
                 key = "camera_permission_banner",
@@ -313,7 +349,10 @@ private fun AlarmUiEvent.toMessage(
     is AlarmUiEvent.Enabled -> resources.getString(R.string.alarm_enabled_message, formatTime(hour, minute))
     AlarmUiEvent.Disabled -> resources.getString(R.string.alarm_disabled_message)
     AlarmUiEvent.Deleted -> resources.getString(R.string.alarm_deleted_message)
-    is AlarmUiEvent.BarcodeSaved -> resources.getString(R.string.barcode_saved_message, code)
+    is AlarmUiEvent.CodeSaved -> when (code.type) {
+        DismissCodeType.BARCODE -> resources.getString(R.string.barcode_saved_message, code.value)
+        DismissCodeType.NFC -> resources.getString(R.string.nfc_saved_message, code.value)
+    }
     AlarmUiEvent.RingtoneSaved -> resources.getString(R.string.ringtone_saved_message)
     AlarmUiEvent.Error -> resources.getString(R.string.error_generic_message)
 }
@@ -348,7 +387,7 @@ private fun AlarmScreenPreview() {
                         isEnabled = false
                     )
                 ),
-                registeredBarcode = "8001234567890",
+                registeredCode = DismissCode.barcode("8001234567890"),
                 selectedHour = 7,
                 selectedMinute = 30,
                 selectedRepeatDays = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY),
@@ -357,7 +396,9 @@ private fun AlarmScreenPreview() {
             snackbarHostState = remember { SnackbarHostState() },
             missingPermissions = emptyList(),
             ringtoneName = null,
-            onScanOrUpdateBarcode = {},
+            nfcStatus = NfcStatus.ENABLED,
+            onScanBarcode = {},
+            onReadNfcTag = {},
             onChangeRingtone = {},
             onTimeChanged = { _, _ -> },
             onRepeatDayToggled = {},

@@ -5,13 +5,15 @@ import com.example.sveglia.data.model.Alarm
 import com.example.sveglia.data.model.AlarmPolicy
 import com.example.sveglia.data.model.AlarmSaveResult
 import com.example.sveglia.data.model.AlarmTimeCalculator
+import com.example.sveglia.data.model.DismissCode
+import com.example.sveglia.data.model.enforceable
 import com.example.sveglia.data.scheduler.AlarmScheduler
 import kotlinx.coroutines.flow.Flow
 import java.time.DayOfWeek
 
 interface AlarmRepository {
     val alarms: Flow<List<Alarm>>
-    val registeredBarcode: Flow<String?>
+    val registeredCode: Flow<DismissCode?>
     val ringtoneUri: Flow<String?>
     fun canScheduleExactAlarms(): Boolean
     suspend fun getAlarm(alarmId: Long): Alarm?
@@ -34,9 +36,17 @@ interface AlarmRepository {
      */
     suspend fun snoozeAlarm(alarmId: Long, delayMinutes: Int = AlarmPolicy.SNOOZE_MINUTES): Long?
     suspend fun rescheduleEnabledAlarms()
-    suspend fun getRegisteredBarcode(): String?
-    suspend fun saveRegisteredBarcode(barcode: String?)
-    suspend fun isBarcodeMatching(scannedCode: String): Boolean
+    suspend fun getRegisteredCode(): DismissCode?
+
+    /** Registers [code] (barcode or NFC tag) as the only dismiss code; null removes it. */
+    suspend fun saveRegisteredCode(code: DismissCode?)
+
+    /**
+     * True if [scannedCode] may dismiss an alarm: it matches the registered code (same type and
+     * value), or no code is required. A registered NFC tag is not required when
+     * [nfcSupported] is false, so the alarm can still be turned off.
+     */
+    suspend fun isCodeMatching(scannedCode: DismissCode?, nfcSupported: Boolean): Boolean
     suspend fun getRingtoneUri(): String?
     suspend fun saveRingtoneUri(uri: String?)
 }
@@ -48,7 +58,7 @@ class AlarmRepositoryImpl(
 ) : AlarmRepository {
 
     override val alarms: Flow<List<Alarm>> = localDataSource.alarmsFlow
-    override val registeredBarcode: Flow<String?> = localDataSource.registeredBarcodeFlow
+    override val registeredCode: Flow<DismissCode?> = localDataSource.registeredCodeFlow
     override val ringtoneUri: Flow<String?> = localDataSource.ringtoneUriFlow
 
     override fun canScheduleExactAlarms(): Boolean = alarmScheduler.canScheduleExactAlarms()
@@ -133,17 +143,16 @@ class AlarmRepositoryImpl(
             }
     }
 
-    override suspend fun getRegisteredBarcode(): String? =
-        localDataSource.getRegisteredBarcode()
+    override suspend fun getRegisteredCode(): DismissCode? =
+        localDataSource.getRegisteredCode()
 
-    override suspend fun saveRegisteredBarcode(barcode: String?) {
-        localDataSource.saveRegisteredBarcode(barcode)
+    override suspend fun saveRegisteredCode(code: DismissCode?) {
+        localDataSource.saveRegisteredCode(code)
     }
 
-    override suspend fun isBarcodeMatching(scannedCode: String): Boolean {
-        val registered = localDataSource.getRegisteredBarcode()
-        if (registered.isNullOrBlank()) return true
-        return scannedCode.trim() == registered
+    override suspend fun isCodeMatching(scannedCode: DismissCode?, nfcSupported: Boolean): Boolean {
+        val required = localDataSource.getRegisteredCode().enforceable(nfcSupported) ?: return true
+        return scannedCode == required
     }
 
     override suspend fun getRingtoneUri(): String? = localDataSource.getRingtoneUri()

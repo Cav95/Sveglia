@@ -4,6 +4,8 @@ import com.example.sveglia.data.local.AlarmLocalDataSource
 import com.example.sveglia.data.model.Alarm
 import com.example.sveglia.data.model.AlarmPolicy
 import com.example.sveglia.data.model.AlarmSaveResult
+import com.example.sveglia.data.model.DismissCode
+import com.example.sveglia.data.model.DismissCodeType
 import com.example.sveglia.data.repository.AlarmRepositoryImpl
 import com.example.sveglia.data.scheduler.AlarmScheduler
 import kotlinx.coroutines.flow.Flow
@@ -64,25 +66,61 @@ class AlarmRepositoryImplTest {
     }
 
     @Test
-    fun `saveRegisteredBarcode stores code and verifies matching`() = runTest {
-        val dataSource = FakeAlarmLocalDataSource()
-        val scheduler = FakeAlarmScheduler()
+    fun `saveRegisteredCode stores a barcode and verifies matching`() = runTest {
         val repository = AlarmRepositoryImpl(
-            localDataSource = dataSource,
-            alarmScheduler = scheduler
+            localDataSource = FakeAlarmLocalDataSource(),
+            alarmScheduler = FakeAlarmScheduler()
         )
 
-        assertTrue(repository.isBarcodeMatching("anything"))
+        assertTrue(repository.isCodeMatching(null, nfcSupported = true))
+        assertTrue(repository.isCodeMatching(DismissCode.barcode("anything"), nfcSupported = true))
 
-        repository.saveRegisteredBarcode("  123456789  ")
-        assertEquals("123456789", repository.getRegisteredBarcode())
-        assertEquals("123456789", repository.registeredBarcode.first())
-        assertTrue(repository.isBarcodeMatching("123456789"))
-        assertFalse(repository.isBarcodeMatching("999999999"))
+        val barcode = DismissCode.barcode("  123456789  ")!!
+        repository.saveRegisteredCode(barcode)
+        assertEquals(DismissCode.barcode("123456789"), repository.getRegisteredCode())
+        assertEquals(barcode, repository.registeredCode.first())
+        assertTrue(repository.isCodeMatching(DismissCode.barcode("123456789"), nfcSupported = true))
+        assertFalse(repository.isCodeMatching(DismissCode.barcode("999999999"), nfcSupported = true))
+        assertFalse(repository.isCodeMatching(null, nfcSupported = true))
 
-        repository.saveRegisteredBarcode(null)
-        assertEquals(null, repository.getRegisteredBarcode())
-        assertTrue(repository.isBarcodeMatching("anything"))
+        repository.saveRegisteredCode(null)
+        assertNull(repository.getRegisteredCode())
+        assertTrue(repository.isCodeMatching(DismissCode.barcode("anything"), nfcSupported = true))
+    }
+
+    @Test
+    fun `registering an NFC tag replaces the barcode and only that tag matches`() = runTest {
+        val repository = AlarmRepositoryImpl(
+            localDataSource = FakeAlarmLocalDataSource(),
+            alarmScheduler = FakeAlarmScheduler()
+        )
+        val tag = DismissCode.nfcTag(byteArrayOf(0x04, 0xA2.toByte(), 0x3B, 0x1C))!!
+        assertEquals(DismissCodeType.NFC, tag.type)
+        assertEquals("04:A2:3B:1C", tag.value)
+
+        repository.saveRegisteredCode(DismissCode.barcode("123456789"))
+        repository.saveRegisteredCode(tag)
+
+        assertEquals(tag, repository.getRegisteredCode())
+        assertFalse(repository.isCodeMatching(DismissCode.barcode("123456789"), nfcSupported = true))
+        // A barcode with the same text as the tag id is a different code.
+        assertFalse(repository.isCodeMatching(DismissCode.barcode("04:A2:3B:1C"), nfcSupported = true))
+        assertFalse(
+            repository.isCodeMatching(DismissCode.nfcTag(byteArrayOf(0x04, 0x00)), nfcSupported = true)
+        )
+        assertTrue(repository.isCodeMatching(DismissCode.of(DismissCodeType.NFC, "04:a2:3b:1c"), nfcSupported = true))
+    }
+
+    @Test
+    fun `registered NFC tag is not required on a device without NFC`() = runTest {
+        val repository = AlarmRepositoryImpl(
+            localDataSource = FakeAlarmLocalDataSource(),
+            alarmScheduler = FakeAlarmScheduler()
+        )
+        repository.saveRegisteredCode(DismissCode.nfcTag(byteArrayOf(0x01, 0x02)))
+
+        assertFalse(repository.isCodeMatching(null, nfcSupported = true))
+        assertTrue(repository.isCodeMatching(null, nfcSupported = false))
     }
 
     @Test
@@ -168,9 +206,9 @@ class AlarmRepositoryImplTest {
 
     private class FakeAlarmLocalDataSource : AlarmLocalDataSource {
         private val items = MutableStateFlow<List<Alarm>>(emptyList())
-        private val barcodeFlow = MutableStateFlow<String?>(null)
+        private val codeFlow = MutableStateFlow<DismissCode?>(null)
         override val alarmsFlow: Flow<List<Alarm>> = items
-        override val registeredBarcodeFlow: Flow<String?> = barcodeFlow
+        override val registeredCodeFlow: Flow<DismissCode?> = codeFlow
         private val ringtoneFlow = MutableStateFlow<String?>(null)
         override val ringtoneUriFlow: Flow<String?> = ringtoneFlow
 
@@ -188,10 +226,10 @@ class AlarmRepositoryImplTest {
             items.value = items.value.filterNot { it.id == alarmId }
         }
 
-        override suspend fun getRegisteredBarcode(): String? = barcodeFlow.value
+        override suspend fun getRegisteredCode(): DismissCode? = codeFlow.value
 
-        override suspend fun saveRegisteredBarcode(barcode: String?) {
-            barcodeFlow.value = barcode?.trim()?.takeIf { it.isNotEmpty() }
+        override suspend fun saveRegisteredCode(code: DismissCode?) {
+            codeFlow.value = code
         }
 
         override suspend fun getRingtoneUri(): String? = ringtoneFlow.value
