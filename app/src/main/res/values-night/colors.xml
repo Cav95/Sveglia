@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Splash screen: matches the static dark palette in ui/theme/Theme.kt -->
-    <color name="splash_background">#FF00513B</color>
-    <color name="splash_icon">#FFA6F2D3</color>
+    <color name="splash_background">#000000</color>
+    <color name="splash_icon">#FFFFFF</color>
 </resources>
