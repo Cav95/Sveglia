@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.sveglia.data.model.Alarm
 import com.example.sveglia.data.model.AlarmSaveResult
+import com.example.sveglia.data.model.DismissCode
 import com.example.sveglia.data.repository.AlarmRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -47,13 +48,13 @@ class AlarmViewModel(
 
     val uiState: StateFlow<AlarmUiState> = combine(
         alarmRepository.alarms,
-        alarmRepository.registeredBarcode,
+        alarmRepository.registeredCode,
         alarmRepository.ringtoneUri,
         draftState
-    ) { alarms, registeredBarcode, ringtoneUri, draft ->
+    ) { alarms, registeredCode, ringtoneUri, draft ->
         AlarmUiState(
             alarms = alarms,
-            registeredBarcode = registeredBarcode,
+            registeredCode = registeredCode,
             ringtoneUri = ringtoneUri,
             selectedHour = draft.selectedHour,
             selectedMinute = draft.selectedMinute,
@@ -130,12 +131,11 @@ class AlarmViewModel(
         }
     }
 
-    fun saveRegisteredBarcode(code: String) {
-        val normalized = code.trim()
-        if (normalized.isEmpty()) return
+    /** Registers [code] as the only dismiss code, replacing any barcode or NFC tag saved before. */
+    fun saveRegisteredCode(code: DismissCode) {
         launchSafely {
-            alarmRepository.saveRegisteredBarcode(normalized)
-            _events.emit(AlarmUiEvent.BarcodeSaved(normalized))
+            alarmRepository.saveRegisteredCode(code)
+            _events.emit(AlarmUiEvent.CodeSaved(code))
         }
     }
 

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlarmOn
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material3.AlertDialog
@@ -71,7 +72,14 @@ import com.example.sveglia.R
 import com.example.sveglia.data.model.AlarmPolicy
 import com.example.sveglia.util.formatAlarmTime
 import kotlinx.coroutines.flow.map
+import com.example.sveglia.data.model.DismissCode
+import com.example.sveglia.data.model.DismissCodeType
+import com.example.sveglia.data.model.enforceable
 import com.example.sveglia.scanner.BarcodeScannerScreen
+import com.example.sveglia.scanner.NfcStatus
+import com.example.sveglia.scanner.NfcTagReaderEffect
+import com.example.sveglia.scanner.openNfcSettings
+import com.example.sveglia.scanner.rememberNfcStatus
 import com.example.sveglia.SvegliaApplication
 import com.example.sveglia.ui.theme.SvegliaTheme
 
@@ -79,7 +87,7 @@ class AlarmRingActivity : ComponentActivity() {
 
     private sealed interface RegisteredCodeState {
         data object Loading : RegisteredCodeState
-        data class Ready(val code: String?) : RegisteredCodeState
+        data class Ready(val code: DismissCode?) : RegisteredCodeState
     }
 
     private val stopReceiver = object : BroadcastReceiver() {
@@ -116,7 +124,7 @@ class AlarmRingActivity : ComponentActivity() {
                     initialValue = RegisteredCodeState.Loading,
                     key1 = alarmRepository
                 ) {
-                    alarmRepository.registeredBarcode.collect { code ->
+                    alarmRepository.registeredCode.collect { code ->
                         value = RegisteredCodeState.Ready(code)
                     }
                 }
@@ -129,7 +137,7 @@ class AlarmRingActivity : ComponentActivity() {
                 }
 
                 var isScannerOpen by remember { mutableStateOf(false) }
-                var verifiedScannedCode by remember { mutableStateOf<String?>(null) }
+                var verifiedScannedCode by remember { mutableStateOf<DismissCode?>(null) }
                 var scanErrorCode by remember { mutableStateOf<String?>(null) }
                 var showCameraRationaleDialog by remember { mutableStateOf(false) }
                 var hasCameraPermission by remember { mutableStateOf(checkCameraPermission()) }
@@ -159,10 +167,29 @@ class AlarmRingActivity : ComponentActivity() {
                     }
                 }
 
-                val readyCode = (registeredCodeState as? RegisteredCodeState.Ready)?.code
+                val nfcStatus = rememberNfcStatus()
+                val requiredCode = (registeredCodeState as? RegisteredCodeState.Ready)?.code
+                    .enforceable(nfcSupported = nfcStatus != NfcStatus.UNSUPPORTED)
                 val isLoadingCode = registeredCodeState is RegisteredCodeState.Loading
-                val requiresBarcode = !readyCode.isNullOrBlank()
-                val isDismissEnabled = !isLoadingCode && (!requiresBarcode || verifiedScannedCode != null)
+                val isDismissEnabled = !isLoadingCode && (requiredCode == null || verifiedScannedCode != null)
+
+                fun onCodePresented(presented: DismissCode) {
+                    if (requiredCode == null || presented == requiredCode) {
+                        verifiedScannedCode = presented
+                        scanErrorCode = null
+                        isScannerOpen = false
+                    } else {
+                        scanErrorCode = presented.value
+                    }
+                }
+
+                // With an NFC tag registered, the tag can be tapped as soon as the alarm shows.
+                NfcTagReaderEffect(
+                    enabled = requiredCode?.type == DismissCodeType.NFC &&
+                        verifiedScannedCode == null &&
+                        nfcStatus == NfcStatus.ENABLED,
+                    onTagRead = ::onCodePresented
+                )
 
                 if (isScannerOpen) {
                     BackHandler {
@@ -171,15 +198,7 @@ class AlarmRingActivity : ComponentActivity() {
                     Box(modifier = Modifier.fillMaxSize()) {
                         BarcodeScannerScreen(
                             onCodeScanned = { scanned ->
-                                val expected = readyCode?.trim()
-                                val normalized = scanned.trim()
-                                if (expected.isNullOrBlank() || normalized == expected) {
-                                    verifiedScannedCode = normalized
-                                    scanErrorCode = null
-                                    isScannerOpen = false
-                                } else {
-                                    scanErrorCode = normalized
-                                }
+                                DismissCode.barcode(scanned)?.let(::onCodePresented)
                             }
                         )
 
@@ -231,16 +250,18 @@ class AlarmRingActivity : ComponentActivity() {
                     AlarmRingScreen(
                         formattedTime = formatAlarmTime(hour, minute),
                         label = label,
-                        requiresBarcode = requiresBarcode,
+                        requiredCodeType = requiredCode?.type,
+                        nfcStatus = nfcStatus,
+                        mismatchCode = scanErrorCode,
                         canSnooze = canSnooze,
-                        isBarcodeVerified = verifiedScannedCode != null,
+                        isCodeVerified = verifiedScannedCode != null,
                         isDismissEnabled = isDismissEnabled,
                         onDismiss = {
                             if (isDismissEnabled) {
                                 sendServiceAction(
                                     action = AlarmService.ACTION_DISMISS_ALARM,
                                     alarmId = alarmId,
-                                    scannedBarcode = verifiedScannedCode
+                                    scannedCode = verifiedScannedCode
                                 )
                                 finish()
                             }
@@ -257,7 +278,8 @@ class AlarmRingActivity : ComponentActivity() {
                             } else {
                                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                             }
-                        }
+                        },
+                        onOpenNfcSettings = { openNfcSettings() }
                     )
                 }
 
@@ -319,13 +341,14 @@ class AlarmRingActivity : ComponentActivity() {
     private fun sendServiceAction(
         action: String,
         alarmId: Long,
-        scannedBarcode: String? = null
+        scannedCode: DismissCode? = null
     ) {
         val intent = Intent(this, AlarmService::class.java).apply {
             this.action = action
             putExtra(AlarmReceiver.EXTRA_ALARM_ID, alarmId)
-            if (scannedBarcode != null) {
-                putExtra(AlarmService.EXTRA_SCANNED_BARCODE, scannedBarcode)
+            if (scannedCode != null) {
+                putExtra(AlarmService.EXTRA_SCANNED_CODE, scannedCode.value)
+                putExtra(AlarmService.EXTRA_SCANNED_CODE_TYPE, scannedCode.type.name)
             }
         }
         startService(intent)
@@ -336,13 +359,18 @@ class AlarmRingActivity : ComponentActivity() {
 fun AlarmRingScreen(
     formattedTime: String,
     label: String,
-    requiresBarcode: Boolean,
+    /** Kind of code needed to dismiss, or null if the alarm can be dismissed directly. */
+    requiredCodeType: DismissCodeType?,
+    nfcStatus: NfcStatus,
+    /** Last presented code that did not match the registered one. */
+    mismatchCode: String?,
     canSnooze: Boolean,
-    isBarcodeVerified: Boolean,
+    isCodeVerified: Boolean,
     isDismissEnabled: Boolean,
     onDismiss: () -> Unit,
     onSnooze: () -> Unit,
     onOpenCamera: () -> Unit,
+    onOpenNfcSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -381,11 +409,11 @@ fun AlarmRingScreen(
                     textAlign = TextAlign.Center
                 )
 
-                if (requiresBarcode) {
+                if (requiredCodeType != null) {
                     Spacer(modifier = Modifier.height(24.dp))
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isBarcodeVerified) {
+                            containerColor = if (isCodeVerified) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 MaterialTheme.colorScheme.secondaryContainer
@@ -397,33 +425,51 @@ fun AlarmRingScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val contentColor = if (isCodeVerified) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            }
                             Icon(
-                                imageVector = if (isBarcodeVerified) {
-                                    Icons.Rounded.CheckCircle
-                                } else {
-                                    Icons.Rounded.QrCodeScanner
+                                imageVector = when {
+                                    isCodeVerified -> Icons.Rounded.CheckCircle
+                                    requiredCodeType == DismissCodeType.NFC -> Icons.Rounded.Nfc
+                                    else -> Icons.Rounded.QrCodeScanner
                                 },
                                 contentDescription = null,
-                                tint = if (isBarcodeVerified) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                }
+                                tint = contentColor
                             )
                             Text(
-                                text = if (isBarcodeVerified) {
-                                    stringResource(R.string.alarm_ring_scan_verified)
-                                } else {
-                                    stringResource(R.string.alarm_ring_scan_required)
-                                },
+                                text = stringResource(
+                                    when {
+                                        isCodeVerified -> R.string.alarm_ring_scan_verified
+                                        requiredCodeType == DismissCodeType.BARCODE ->
+                                            R.string.alarm_ring_scan_required
+                                        nfcStatus == NfcStatus.ENABLED -> R.string.alarm_ring_nfc_required
+                                        else -> R.string.alarm_ring_nfc_disabled
+                                    }
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (isBarcodeVerified) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                }
+                                color = contentColor
                             )
                         }
+                    }
+                }
+
+                if (!isCodeVerified && mismatchCode != null && requiredCodeType == DismissCodeType.NFC) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.alarm_ring_nfc_mismatch, mismatchCode),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(16.dp)
+                        )
                     }
                 }
             }
@@ -432,9 +478,13 @@ fun AlarmRingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (requiresBarcode && !isBarcodeVerified) {
+                val showBarcodeButton = requiredCodeType == DismissCodeType.BARCODE && !isCodeVerified
+                val showNfcSettingsButton = requiredCodeType == DismissCodeType.NFC &&
+                    !isCodeVerified &&
+                    nfcStatus == NfcStatus.DISABLED
+                if (showBarcodeButton || showNfcSettingsButton) {
                     Button(
-                        onClick = onOpenCamera,
+                        onClick = if (showBarcodeButton) onOpenCamera else onOpenNfcSettings,
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -445,12 +495,18 @@ fun AlarmRingScreen(
                             .height(56.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.QrCodeScanner,
+                            imageVector = if (showBarcodeButton) Icons.Rounded.QrCodeScanner else Icons.Rounded.Nfc,
                             contentDescription = null,
                             modifier = Modifier.padding(end = 8.dp)
                         )
                         Text(
-                            text = stringResource(R.string.alarm_ring_scan_button),
+                            text = stringResource(
+                                if (showBarcodeButton) {
+                                    R.string.alarm_ring_scan_button
+                                } else {
+                                    R.string.nfc_open_settings_button
+                                }
+                            ),
                             maxLines = 1
                         )
                     }
@@ -513,13 +569,16 @@ private fun AlarmRingScreenPreview() {
         AlarmRingScreen(
             formattedTime = "07:30",
             label = "Sveglia lavoro",
-            requiresBarcode = true,
+            requiredCodeType = DismissCodeType.NFC,
+            nfcStatus = NfcStatus.ENABLED,
+            mismatchCode = null,
             canSnooze = true,
-            isBarcodeVerified = false,
+            isCodeVerified = false,
             isDismissEnabled = false,
             onDismiss = {},
             onSnooze = {},
-            onOpenCamera = {}
+            onOpenCamera = {},
+            onOpenNfcSettings = {}
         )
     }
 }

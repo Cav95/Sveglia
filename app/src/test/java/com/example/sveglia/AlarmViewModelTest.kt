@@ -2,6 +2,7 @@ package com.example.sveglia
 
 import com.example.sveglia.data.model.Alarm
 import com.example.sveglia.data.model.AlarmSaveResult
+import com.example.sveglia.data.model.DismissCode
 import com.example.sveglia.data.repository.AlarmRepository
 import com.example.sveglia.ui.main.AlarmUiEvent
 import com.example.sveglia.ui.main.AlarmViewModel
@@ -91,7 +92,7 @@ class AlarmViewModelTest {
     }
 
     @Test
-    fun `saveRegisteredBarcode updates uiState and emits BarcodeSaved event`() = runTest(testDispatcher) {
+    fun `saveRegisteredCode updates uiState and emits CodeSaved event`() = runTest(testDispatcher) {
         val repository = FakeAlarmRepository()
         val viewModel = AlarmViewModel(
             alarmRepository = repository,
@@ -106,11 +107,19 @@ class AlarmViewModelTest {
             viewModel.uiState.collect {}
         }
 
-        viewModel.saveRegisteredBarcode("  8001234567890  ")
+        val barcode = DismissCode.barcode("  8001234567890  ")!!
+        viewModel.saveRegisteredCode(barcode)
         advanceUntilIdle()
 
-        assertEquals("8001234567890", viewModel.uiState.first().registeredBarcode)
-        assertEquals(listOf(AlarmUiEvent.BarcodeSaved("8001234567890")), collectedEvents)
+        assertEquals("8001234567890", viewModel.uiState.first().registeredCode?.value)
+        assertEquals(listOf(AlarmUiEvent.CodeSaved(barcode)), collectedEvents)
+
+        val tag = DismissCode.nfcTag(byteArrayOf(0x04, 0x11))!!
+        viewModel.saveRegisteredCode(tag)
+        advanceUntilIdle()
+
+        // Only one code at a time: the NFC tag replaces the barcode.
+        assertEquals(tag, viewModel.uiState.first().registeredCode)
 
         collectJob.cancel()
         stateJob.cancel()
@@ -197,12 +206,12 @@ class AlarmViewModelTest {
         private val failOnSave: Boolean = false
     ) : AlarmRepository {
         private val items = MutableStateFlow<List<Alarm>>(emptyList())
-        private val barcodeFlow = MutableStateFlow<String?>(null)
+        private val codeFlow = MutableStateFlow<DismissCode?>(null)
         private val ringtoneFlow = MutableStateFlow<String?>(null)
         private var nextId = 1L
 
         override val alarms: Flow<List<Alarm>> = items
-        override val registeredBarcode: Flow<String?> = barcodeFlow
+        override val registeredCode: Flow<DismissCode?> = codeFlow
         override val ringtoneUri: Flow<String?> = ringtoneFlow
 
         override fun canScheduleExactAlarms(): Boolean = true
@@ -253,15 +262,15 @@ class AlarmViewModelTest {
 
         override suspend fun rescheduleEnabledAlarms() = Unit
 
-        override suspend fun getRegisteredBarcode(): String? = barcodeFlow.value
+        override suspend fun getRegisteredCode(): DismissCode? = codeFlow.value
 
-        override suspend fun saveRegisteredBarcode(barcode: String?) {
-            barcodeFlow.value = barcode?.trim()?.takeIf { it.isNotEmpty() }
+        override suspend fun saveRegisteredCode(code: DismissCode?) {
+            codeFlow.value = code
         }
 
-        override suspend fun isBarcodeMatching(scannedCode: String): Boolean {
-            val expected = barcodeFlow.value ?: return true
-            return scannedCode.trim() == expected
+        override suspend fun isCodeMatching(scannedCode: DismissCode?, nfcSupported: Boolean): Boolean {
+            val expected = codeFlow.value ?: return true
+            return scannedCode == expected
         }
 
         override suspend fun getRingtoneUri(): String? = ringtoneFlow.value

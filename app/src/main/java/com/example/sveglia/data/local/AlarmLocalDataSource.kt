@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.example.sveglia.data.model.Alarm
+import com.example.sveglia.data.model.DismissCode
+import com.example.sveglia.data.model.DismissCodeType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -25,14 +27,16 @@ import java.time.DayOfWeek
 
 interface AlarmLocalDataSource {
     val alarmsFlow: Flow<List<Alarm>>
-    val registeredBarcodeFlow: Flow<String?>
+    val registeredCodeFlow: Flow<DismissCode?>
     val ringtoneUriFlow: Flow<String?>
     suspend fun getAllAlarms(): List<Alarm>
     suspend fun getAlarmById(alarmId: Long): Alarm?
     suspend fun upsertAlarm(alarm: Alarm)
     suspend fun deleteAlarm(alarmId: Long)
-    suspend fun getRegisteredBarcode(): String?
-    suspend fun saveRegisteredBarcode(barcode: String?)
+    suspend fun getRegisteredCode(): DismissCode?
+
+    /** Replaces the registered code (barcode or NFC tag); null removes it. */
+    suspend fun saveRegisteredCode(code: DismissCode?)
     suspend fun getRingtoneUri(): String?
     suspend fun saveRingtoneUri(uri: String?)
 }
@@ -57,9 +61,14 @@ class DataStoreAlarmLocalDataSource(
                 .sortedWith(compareBy<Alarm> { it.hour }.thenBy { it.minute }.thenBy { it.id })
         }
 
-    override val registeredBarcodeFlow: Flow<String?> = dataFlow
+    override val registeredCodeFlow: Flow<DismissCode?> = dataFlow
         .map { preferences ->
-            preferences[KEY_REGISTERED_BARCODE]?.takeIf { it.isNotBlank() }
+            val value = preferences[KEY_REGISTERED_CODE_VALUE] ?: return@map null
+            // Versions without NFC support stored only barcodes, with no type.
+            val type = DismissCodeType.entries
+                .firstOrNull { it.name == preferences[KEY_REGISTERED_CODE_TYPE] }
+                ?: DismissCodeType.BARCODE
+            DismissCode.of(type, value)
         }
 
     override val ringtoneUriFlow: Flow<String?> = dataFlow
@@ -72,10 +81,19 @@ class DataStoreAlarmLocalDataSource(
     override suspend fun getAlarmById(alarmId: Long): Alarm? =
         getAllAlarms().firstOrNull { it.id == alarmId }
 
-    override suspend fun getRegisteredBarcode(): String? = registeredBarcodeFlow.first()
+    override suspend fun getRegisteredCode(): DismissCode? = registeredCodeFlow.first()
 
-    override suspend fun saveRegisteredBarcode(barcode: String?) {
-        saveOptionalString(KEY_REGISTERED_BARCODE, barcode)
+    override suspend fun saveRegisteredCode(code: DismissCode?) {
+        // Value and type are written together, so there is always exactly one registered code.
+        dataStore.edit { preferences ->
+            if (code == null) {
+                preferences.remove(KEY_REGISTERED_CODE_VALUE)
+                preferences.remove(KEY_REGISTERED_CODE_TYPE)
+            } else {
+                preferences[KEY_REGISTERED_CODE_VALUE] = code.value
+                preferences[KEY_REGISTERED_CODE_TYPE] = code.type.name
+            }
+        }
     }
 
     override suspend fun getRingtoneUri(): String? = ringtoneUriFlow.first()
@@ -121,7 +139,10 @@ class DataStoreAlarmLocalDataSource(
         private const val DATASTORE_NAME = "alarms_prefs"
 
         private val KEY_ALARMS_JSON = stringPreferencesKey("alarms_json")
-        private val KEY_REGISTERED_BARCODE = stringPreferencesKey("registered_barcode")
+        /** Value of the registered dismiss code; the key name dates from barcode-only versions. */
+        private val KEY_REGISTERED_CODE_VALUE = stringPreferencesKey("registered_barcode")
+        /** [DismissCodeType] name of the registered code; missing in older data (= barcode). */
+        private val KEY_REGISTERED_CODE_TYPE = stringPreferencesKey("registered_code_type")
         private val KEY_RINGTONE_URI = stringPreferencesKey("ringtone_uri")
 
         /**

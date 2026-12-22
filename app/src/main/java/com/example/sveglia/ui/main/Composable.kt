@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Nfc
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
@@ -54,11 +56,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.sveglia.R
 import com.example.sveglia.scanner.BarcodeScannerScreen
 import com.example.sveglia.data.model.Alarm
+import com.example.sveglia.data.model.DismissCode
+import com.example.sveglia.data.model.DismissCodeType
+import com.example.sveglia.scanner.NfcStatus
 import com.example.sveglia.util.AlarmTimeFormatter
 import com.example.sveglia.util.formatAlarmTime
 import java.time.DayOfWeek
@@ -289,56 +295,162 @@ fun PermissionBannerCard(banner: PermissionBannerItem) {
 }
 
 @Composable
-fun BarcodeConfigCard(
-    registeredBarcode: String?,
-    onScanOrUpdate: () -> Unit
+fun DismissCodeConfigCard(
+    registeredCode: DismissCode?,
+    nfcStatus: NfcStatus,
+    onScanBarcode: () -> Unit,
+    onReadNfcTag: () -> Unit
 ) {
-    val hasRegisteredCode = !registeredBarcode.isNullOrBlank()
     SectionCard(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.QrCodeScanner,
+                imageVector = if (registeredCode?.type == DismissCodeType.NFC) {
+                    Icons.Rounded.Nfc
+                } else {
+                    Icons.Rounded.QrCodeScanner
+                },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
             Text(
-                text = stringResource(R.string.barcode_section_title),
+                text = stringResource(R.string.dismiss_code_section_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
         }
 
         Text(
-            text = if (hasRegisteredCode) {
-                stringResource(R.string.barcode_registered_label, registeredBarcode)
-            } else {
-                stringResource(R.string.barcode_not_registered_label)
+            text = when (registeredCode?.type) {
+                DismissCodeType.BARCODE ->
+                    stringResource(R.string.barcode_registered_label, registeredCode.value)
+                DismissCodeType.NFC ->
+                    stringResource(R.string.nfc_registered_label, registeredCode.value)
+                null -> stringResource(R.string.barcode_not_registered_label)
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        if (registeredCode != null) {
+            Text(
+                text = stringResource(R.string.dismiss_code_replace_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilledTonalButton(
-                onClick = onScanOrUpdate,
+                onClick = onScanBarcode,
                 modifier = Modifier.weight(1f)
             ) {
                 ButtonLabel(
                     icon = Icons.Rounded.QrCodeScanner,
-                    text = stringResource(
-                        if (hasRegisteredCode) {
-                            R.string.barcode_update_button
-                        } else {
-                            R.string.barcode_register_button
-                        }
-                    )
+                    text = stringResource(R.string.barcode_register_button)
                 )
+            }
+            if (nfcStatus != NfcStatus.UNSUPPORTED) {
+                FilledTonalButton(
+                    onClick = onReadNfcTag,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    ButtonLabel(
+                        icon = Icons.Rounded.Nfc,
+                        text = stringResource(R.string.nfc_register_button)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen prompt shown while waiting for an NFC tag: asks to tap the tag, or to turn NFC on.
+ */
+@Composable
+fun NfcTagPrompt(
+    title: String,
+    nfcStatus: NfcStatus,
+    errorMessage: String?,
+    onClose: () -> Unit,
+    onOpenNfcSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onClose)
+    Surface(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.barcode_scanner_close_cd)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = title, style = MaterialTheme.typography.titleMedium)
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Nfc,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(96.dp)
+                )
+                Text(
+                    text = stringResource(
+                        if (nfcStatus == NfcStatus.ENABLED) {
+                            R.string.nfc_tap_tag_instruction
+                        } else {
+                            R.string.nfc_disabled_message
+                        }
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center
+                )
+                if (nfcStatus == NfcStatus.DISABLED) {
+                    Button(onClick = onOpenNfcSettings) {
+                        Text(text = stringResource(R.string.nfc_open_settings_button))
+                    }
+                }
+                errorMessage?.let { message ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
             }
         }
     }
